@@ -717,17 +717,27 @@ class SessionExecutionManager(
                 hasValidatedSessionFile = agentSessionMetadata != null,
                 sessionBranch = resolvedSessionBranch,
             )
-            // Auto-fallback: on model/provider error before any visible text
-            // or tool use, retry the same turn with another candidate model.
+            // Auto-fallback: on ANY model/provider error before any visible
+            // text or tool use — HTTP 401/403 auth, 429, 5xx, timeouts,
+            // empty/error streams, provider exceptions — keep switching to
+            // the next candidate model until a call succeeds or every
+            // enabled candidate has been tried once this turn. There is no
+            // small attempt cap: autoFallbackMaxAttempts <= 0 means "until
+            // success / all tried"; a positive value caps attempts. The
+            // only ceiling is a hard safety bound against infinite loops.
+            // A provider that errors (e.g. 401 invalid key) is marked dead
+            // for the turn — all its models share the key — and skipped.
             var attemptSettings = request.settings
             val triedModelKeys = mutableSetOf<String>()
             val failedProviderConfigIds = mutableSetOf<String>()
             var fallbackAttempt = 0
             var toolEventSeen = false
-            val maxFallbackAttempts = if (request.settings.autoFallbackEnabled) {
-                request.settings.autoFallbackMaxAttempts.coerceIn(1, 10)
-            } else {
-                1
+            val maxFallbackAttempts = when {
+                !request.settings.autoFallbackEnabled -> 1
+                request.settings.autoFallbackMaxAttempts > 0 ->
+                    request.settings.autoFallbackMaxAttempts
+                        .coerceAtMost(AutoFallbackHardMaxAttempts)
+                else -> AutoFallbackHardMaxAttempts
             }
             var result: Result<AetherAgentTurnResult>
             while (true) {
@@ -871,18 +881,50 @@ class SessionExecutionManager(
                 val visibleTextCommitted = firstAssistantTokenAtMillis != null ||
                     currentAssistantResponseBlocks(handle.sessionId)
                         .any { it is AssistantResponseBlock.Text && it.text.isNotBlank() }
-                if (failure == null || handle.pauseRequested || visibleTextCommitted ||
+                // Every error class switches: 401/403 auth, 429, 5xx,
+                // timeouts, empty/error streams, provider exceptions.
+                // Only user pause/cancellation and already-committed
+                // visible text or tool use stop switching.
+                if (failure == null || handle.pauseRequested ||
+                    failure is CancellationException || visibleTextCommitted ||
                     toolEventSeen || fallbackAttempt + 1 >= maxFallbackAttempts
                 ) {
                     break
                 }
-                failedProviderConfigIds += attemptSettings.providerConfigId
+                val errorText = failure.message.orEmpty()
+                val errorCode = Regex("""\b(401|403|404|408|409|422|429|5\d\d)\b""")
+                    .find(errorText)?.value
+                val isAuthError = errorCode == "401" || errorCode == "403" ||
+                    errorText.contains("invalid_api_key", ignoreCase = true) ||
+                    errorText.contains("Invalid API key", ignoreCase = true) ||
+                    errorText.contains("authentication", ignoreCase = true)
+                if (isAuthError) {
+                    // Dead key/lane: every model on this provider would
+                    // fail the same way, skip the whole provider.
+                    failedProviderConfigIds += attemptSettings.providerConfigId
+                }
                 val candidate = autoFallbackCandidates(
                     providerConfigs = request.providerConfigs.ifEmpty { currentProviderConfigs.value },
                     currentSettings = attemptSettings,
                     triedModelKeys = triedModelKeys,
                     failedProviderConfigIds = failedProviderConfigIds,
-                ).firstOrNull() ?: break
+                ).firstOrNull()
+                if (candidate == null) {
+                    // All enabled candidates exhausted: only now fail.
+                    updateExecutionState(handle.sessionId) { current ->
+                        current.copy(
+                            pendingResponseBlocks = current.pendingResponseBlocks +
+                                AssistantResponseBlock.Status(
+                                    id = handle.nextPendingBlockId("pending-status"),
+                                    text = "All models failed after ${triedModelKeys.size} attempts",
+                                    detail = errorText.take(200),
+                                ),
+                            pendingStatusText = "",
+                            pendingStatusDetail = "",
+                        )
+                    }
+                    break
+                }
                 fallbackAttempt += 1
                 val failedLabel = attemptSettings.modelId
                 attemptSettings = attemptSettings.withModelOption(candidate)
@@ -896,7 +938,7 @@ class SessionExecutionManager(
                         "next_model" to candidate.modelId,
                         "next_provider" to candidate.providerName,
                         "attempt" to fallbackAttempt,
-                        "error" to (failure.message ?: ""),
+                        "error" to errorText,
                     ),
                 )
                 updateExecutionState(handle.sessionId) { current ->
@@ -904,7 +946,9 @@ class SessionExecutionManager(
                         pendingResponseBlocks = current.pendingResponseBlocks +
                             AssistantResponseBlock.Status(
                                 id = handle.nextPendingBlockId("pending-status"),
-                                text = "Model $failedLabel failed, switched to ${candidate.modelId}",
+                                text = "Model $failedLabel failed" +
+                                    (errorCode?.let { " ($it)" } ?: "") +
+                                    ", trying ${candidate.modelId}",
                                 detail = candidate.providerName,
                             ),
                         pendingStatusText = "",

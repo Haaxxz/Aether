@@ -262,7 +262,14 @@ fun normalizeReasoningEffort(value: String?): String =
         ?.takeIf { it in SupportedReasoningEfforts }
         ?: DefaultReasoningEffort
 const val DefaultLlmInactivityReconnectTimeoutSeconds = 360
-const val DefaultAutoFallbackMaxAttempts = 5
+/**
+ * 0 = no attempt cap: auto-fallback keeps switching models until a call
+ * succeeds or every enabled candidate has been tried once this turn.
+ * A positive value caps attempts at that number. Either way a hard safety
+ * ceiling ([AutoFallbackHardMaxAttempts]) prevents infinite loops.
+ */
+const val DefaultAutoFallbackMaxAttempts = 0
+const val AutoFallbackHardMaxAttempts = 200
 const val DefaultOldCommandHistoryRetentionHours = 6
 const val MinOldCommandHistoryRetentionHours = 1
 const val MaxOldCommandHistoryRetentionHours = 168

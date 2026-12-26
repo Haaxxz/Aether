@@ -126,9 +126,15 @@ fun resolveModelSettings(
 }
 
 /**
- * Auto-fallback candidates after a model error. Order is not strict:
- * other providers in config order (failed provider excluded this turn).
- * Skips models already tried this turn and providers that just errored.
+ * Auto-fallback candidates after a model error: ALL enabled providers'
+ * enabled models, minus models already tried this turn and providers that
+ * already errored this turn (a dead provider's models share its key/lane,
+ * so they are skipped entirely). Order is not strict, but candidates are
+ * interleaved round-robin across providers — one model per provider per
+ * round, other providers before the current one — so a single dead lane
+ * never burns consecutive attempts and a working lane is reached early.
+ * The caller keeps consuming this list until a call succeeds or it is
+ * exhausted; there is no small attempt cap.
  */
 fun autoFallbackCandidates(
     providerConfigs: List<LlmProviderConfig>,
@@ -139,6 +145,16 @@ fun autoFallbackCandidates(
     val options = providerConfigs.availableModelOptions()
         .filter { it.key !in triedModelKeys }
         .filter { it.providerConfigId !in failedProviderConfigIds }
-    return options.filter { it.providerConfigId != currentSettings.providerConfigId } +
-        options.filter { it.providerConfigId == currentSettings.providerConfigId }
+    val byProvider = options.groupBy { it.providerConfigId }
+    val providerOrder = byProvider.keys.sortedBy {
+        if (it == currentSettings.providerConfigId) 1 else 0
+    }
+    val queues = providerOrder.map { ArrayDeque(byProvider.getValue(it)) }
+    val interleaved = mutableListOf<ProviderModelOption>()
+    while (queues.any { it.isNotEmpty() }) {
+        for (queue in queues) {
+            if (queue.isNotEmpty()) interleaved += queue.removeFirst()
+        }
+    }
+    return interleaved
 }
