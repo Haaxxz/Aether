@@ -124,3 +124,21 @@ fun resolveModelSettings(
         ?: options.firstOrNull()
     return selectedOption?.let(baseSettings::withModelOption) ?: baseSettings
 }
+
+/**
+ * Auto-fallback candidates after a model error. Order is not strict:
+ * other providers in config order (failed provider excluded this turn).
+ * Skips models already tried this turn and providers that just errored.
+ */
+fun autoFallbackCandidates(
+    providerConfigs: List<LlmProviderConfig>,
+    currentSettings: AppSettings,
+    triedModelKeys: Set<String>,
+    failedProviderConfigIds: Set<String>,
+): List<ProviderModelOption> {
+    val options = providerConfigs.availableModelOptions()
+        .filter { it.key !in triedModelKeys }
+        .filter { it.providerConfigId !in failedProviderConfigIds }
+    return options.filter { it.providerConfigId != currentSettings.providerConfigId } +
+        options.filter { it.providerConfigId == currentSettings.providerConfigId }
+}

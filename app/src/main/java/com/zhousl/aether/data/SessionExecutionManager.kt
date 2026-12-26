@@ -717,11 +717,30 @@ class SessionExecutionManager(
                 hasValidatedSessionFile = agentSessionMetadata != null,
                 sessionBranch = resolvedSessionBranch,
             )
-            val result = piAgentRunner.runTurn(
-                settings = request.settings,
+            // Auto-fallback: on model/provider error before any visible text
+            // or tool use, retry the same turn with another candidate model.
+            var attemptSettings = request.settings
+            val triedModelKeys = mutableSetOf<String>()
+            val failedProviderConfigIds = mutableSetOf<String>()
+            var fallbackAttempt = 0
+            var toolEventSeen = false
+            val maxFallbackAttempts = if (request.settings.autoFallbackEnabled) {
+                request.settings.autoFallbackMaxAttempts.coerceIn(1, 10)
+            } else {
+                1
+            }
+            var result: Result<AetherAgentTurnResult>
+            while (true) {
+                triedModelKeys += buildModelOptionKey(
+                    attemptSettings.providerConfigId,
+                    attemptSettings.modelId,
+                )
+                toolEventSeen = false
+            result = piAgentRunner.runTurn(
+                settings = attemptSettings,
                 messages = buildRequestMessages(
                     messages = turnRequestMessages,
-                    settings = request.settings,
+                    settings = attemptSettings,
                 ),
                 workspaceDirectory = alpineWorkspaceDirectory,
                 termuxWorkspaceDirectory = workspaceDirectory,
@@ -738,8 +757,8 @@ class SessionExecutionManager(
                 modelsDevThinkingLevels = modelsDevThinkingLevels,
                 modelsDevLimits = modelsDevLimits,
                 sessionBranch = resolvedSessionBranch,
-                onToolEvent = emitToolEvent,
-                onToolProgress = emitToolEvent,
+                onToolEvent = { event -> toolEventSeen = true; emitToolEvent(event) },
+                onToolProgress = { event -> toolEventSeen = true; emitToolEvent(event) },
                 onAssistantReasoningDelta = { delta ->
                     if (handle.pauseRequested) return@runTurn
                     if (delta.isEmpty()) return@runTurn
@@ -848,6 +867,51 @@ class SessionExecutionManager(
                     drained.map { buildSteerRequestMessage(it.message, request.settings) }
                 },
             )
+                val failure = result.exceptionOrNull()
+                val visibleTextCommitted = firstAssistantTokenAtMillis != null ||
+                    currentAssistantResponseBlocks(handle.sessionId)
+                        .any { it is AssistantResponseBlock.Text && it.text.isNotBlank() }
+                if (failure == null || handle.pauseRequested || visibleTextCommitted ||
+                    toolEventSeen || fallbackAttempt + 1 >= maxFallbackAttempts
+                ) {
+                    break
+                }
+                failedProviderConfigIds += attemptSettings.providerConfigId
+                val candidate = autoFallbackCandidates(
+                    providerConfigs = request.providerConfigs.ifEmpty { currentProviderConfigs.value },
+                    currentSettings = attemptSettings,
+                    triedModelKeys = triedModelKeys,
+                    failedProviderConfigIds = failedProviderConfigIds,
+                ).firstOrNull() ?: break
+                fallbackAttempt += 1
+                val failedLabel = attemptSettings.modelId
+                attemptSettings = attemptSettings.withModelOption(candidate)
+                diagnosticLogger.event(
+                    category = "session",
+                    event = "turn_model_auto_fallback",
+                    sessionId = handle.sessionId,
+                    turnId = turnId,
+                    details = mapOf(
+                        "failed_model" to failedLabel,
+                        "next_model" to candidate.modelId,
+                        "next_provider" to candidate.providerName,
+                        "attempt" to fallbackAttempt,
+                        "error" to (failure.message ?: ""),
+                    ),
+                )
+                updateExecutionState(handle.sessionId) { current ->
+                    current.copy(
+                        pendingResponseBlocks = current.pendingResponseBlocks +
+                            AssistantResponseBlock.Status(
+                                id = handle.nextPendingBlockId("pending-status"),
+                                text = "Model $failedLabel failed, switched to ${candidate.modelId}",
+                                detail = candidate.providerName,
+                            ),
+                        pendingStatusText = "",
+                        pendingStatusDetail = "",
+                    )
+                }
+            }
             diagnosticLogger.event(
                 category = "session",
                 event = "pi_agent_runner_end",

@@ -194,6 +194,8 @@ data class AppSettings(
     val llmInactivityReconnectTimeoutSeconds: Int = DefaultLlmInactivityReconnectTimeoutSeconds,
     val keepTasksRunningInBackground: Boolean = true,
     val notifyOnTaskCompletion: Boolean = true,
+    val autoFallbackEnabled: Boolean = true,
+    val autoFallbackMaxAttempts: Int = DefaultAutoFallbackMaxAttempts,
     val agentWorkspaceMode: AgentWorkspaceMode = AgentWorkspaceMode.Shared,
     val autoCleanOldCommandHistory: Boolean = true,
     val oldCommandHistoryRetentionHours: Int = DefaultOldCommandHistoryRetentionHours,
@@ -260,6 +262,7 @@ fun normalizeReasoningEffort(value: String?): String =
         ?.takeIf { it in SupportedReasoningEfforts }
         ?: DefaultReasoningEffort
 const val DefaultLlmInactivityReconnectTimeoutSeconds = 360
+const val DefaultAutoFallbackMaxAttempts = 5
 const val DefaultOldCommandHistoryRetentionHours = 6
 const val MinOldCommandHistoryRetentionHours = 1
 const val MaxOldCommandHistoryRetentionHours = 168
