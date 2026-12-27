@@ -311,6 +311,7 @@ internal fun topOverlayTailGradient(): Brush = Brush.verticalGradient(
 @Composable
 fun ConversationScreen(
     conversationStateKey: String,
+    chatTitle: String,
     messages: List<ChatMessage>,
     workspaceDirectory: String,
     pendingToolInvocations: List<ChatToolInvocation>,
@@ -769,6 +770,7 @@ fun ConversationScreen(
             ConversationTopOverlay(
                 modifier = Modifier.align(Alignment.TopCenter),
                 onBodyHeightChanged = { topBarBodyHeightPx = it },
+                chatTitle = chatTitle,
                 modelOptions = modelOptions,
                 modelCatalogInfo = modelCatalogInfo,
                 selectedModelKey = selectedModelKey,

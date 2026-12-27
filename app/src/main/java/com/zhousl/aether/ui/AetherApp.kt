@@ -1039,6 +1039,7 @@ private fun AetherAppContent(
                     ) {
                         ConversationScreen(
                     conversationStateKey = uiState.currentSessionId,
+                    chatTitle = activeSession?.title.orEmpty(),
                     messages = currentMessages,
                     workspaceDirectory = currentRuntimeWorkspaceDirectory,
                     pendingToolInvocations = pendingToolInvocations,

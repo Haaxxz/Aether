@@ -177,6 +177,21 @@ object ProviderQuotaCache {
     fun cached(config: LlmProviderConfig, apiKey: String): ProviderKeyQuota? =
         cache[cacheKey(config.id, apiKey)]
 
+    /**
+     * Real (API-reported) remaining summed across an option's pooled
+     * keys, from cache only. Null when the provider does not share
+     * numbers or nothing has been fetched yet — never an estimate.
+     */
+    fun cachedApiRemaining(option: ProviderModelOption): Long? {
+        if (quotaApiKind(option.baseUrl) == null) return null
+        val entries = option.apiKeys.mapNotNull { key ->
+            cache[cacheKey(option.providerConfigId, key)]
+                ?.takeIf { it.source == ProviderQuotaSource.Api && it.remaining != null }
+        }
+        if (entries.isEmpty()) return null
+        return entries.sumOf { it.remaining ?: 0L }
+    }
+
     fun isFresh(
         config: LlmProviderConfig,
         apiKey: String,

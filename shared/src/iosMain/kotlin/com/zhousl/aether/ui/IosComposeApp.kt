@@ -6699,6 +6699,8 @@ private fun SharedChatScreen(
                 ConversationTopBar(
                     modifier = Modifier.align(Alignment.TopCenter),
                     onHeightChanged = { topBarBodyHeightPx = it },
+                    chatTitle = sessions.firstOrNull { it.id == selectedSessionId }
+                        ?.title.orEmpty(),
                     onMenu = {
                         if (useNativeSidebar) {
                             dismissKeyboard()
@@ -6887,6 +6889,7 @@ private fun buildSharedConversationTimelineTargets(
 private fun ConversationTopBar(
     modifier: Modifier,
     onHeightChanged: (Int) -> Unit,
+    chatTitle: String,
     onMenu: () -> Unit,
     showMenu: Boolean,
     nativeSidebarToggle: Boolean = false,
@@ -6949,6 +6952,7 @@ private fun ConversationTopBar(
                                 .padding(start = 12.dp, end = 12.dp),
                         ) {
                             SharedConversationModelSelector(
+                                chatTitle = chatTitle,
                                 options = modelOptions,
                                 modelCatalogInfo = modelCatalogInfo,
                                 selectedModelKey = selectedModelKey,
@@ -6983,6 +6987,7 @@ private fun ConversationTopBar(
                         showTrailingAction = !duoWorkspace,
                     ) {
                         SharedConversationModelSelector(
+                            chatTitle = chatTitle,
                             options = modelOptions,
                             modelCatalogInfo = modelCatalogInfo,
                             selectedModelKey = selectedModelKey,
@@ -7018,6 +7023,7 @@ private fun ConversationTopBar(
 
 @Composable
 private fun SharedConversationModelSelector(
+    chatTitle: String,
     options: List<ProviderModelOption>,
     modelCatalogInfo: Map<String, SharedModelCatalogInfo>,
     selectedModelKey: String,
@@ -7034,10 +7040,15 @@ private fun SharedConversationModelSelector(
     val display = selected?.let { formatSharedSelectedModelDisplayName(modelCatalogInfo[it.key]?.displayName ?: it.modelId) }
     val effortLabels = thinkingLevelsByProviderModel.values.flatten().distinct().associateWith { sharedReasoningEffortLabel(it) }
     val selectedDisplay = display
-    Box(modifier = modifier, contentAlignment = Alignment.CenterStart) {
+    val headerTitle = chatTitle.trim()
+        .ifBlank { stringResource(Res.string.common_new_chat) }
+    val autoModelLabel = stringResource(
+        Res.string.chat_header_auto_model,
+        selected?.modelId?.substringAfterLast('/') ?: fallbackLabel,
+    )
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Box(
-            modifier = Modifier
-                .height(38.dp),
+            modifier = Modifier,
         ) {
             Box(
                 modifier = Modifier
@@ -7049,29 +7060,40 @@ private fun SharedConversationModelSelector(
             )
             Row(
                 modifier = Modifier
-                    .height(38.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(AetherSurface.copy(alpha = 0.96f)),
+                    .background(AetherSurface.copy(alpha = 0.96f))
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
-                if (selectedDisplay != null) {
-                    SharedSelectedModelDisplay(
-                        displayName = selectedDisplay,
-                        modifier = Modifier.widthIn(max = 240.dp).padding(horizontal = 17.dp),
-                    )
-                } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.widthIn(max = 250.dp),
+                ) {
                     Text(
-                        text = fallbackLabel,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Normal),
+                        text = headerTitle,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                         color = AetherOnSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 17.dp),
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = autoModelLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AetherOnSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
             NativeChatControl("model", buildJsonObject {
                 put("selected", selected?.key.orEmpty())
+                put("chatTitle", headerTitle)
+                put("autoModel", autoModelLabel)
                 put("primary", display?.primary ?: stringResource(Res.string.chat_select_model))
                 put("secondaryName", display?.secondary.orEmpty())
                 put("displayIcon", display?.icon?.name.orEmpty())
@@ -7082,7 +7104,9 @@ private fun SharedConversationModelSelector(
                     options.forEach { option ->
                         val key = sharedThinkingCatalogKey(option.piProviderId, option.modelId)
                         add(buildJsonObject {
-                            put("id", option.key); put("title", option.chatLabel)
+                            put("id", option.key)
+                            put("title", option.modelId.substringAfterLast('/'))
+                            put("provider", option.providerName)
                             putJsonArray("efforts") {
                                 thinkingLevelsByProviderModel[key].orEmpty().forEach { effort ->
                                     add(buildJsonObject { put("id", effort); put("title", effortLabels[effort].orEmpty()) })

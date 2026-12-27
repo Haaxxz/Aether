@@ -31,6 +31,17 @@ private final class ChatControlModel: ObservableObject {
     func text(_ key: String) -> String { data[key] as? String ?? "" }
     func flag(_ key: String) -> Bool { data[key] as? Bool ?? false }
     func rows(_ key: String) -> [[String: Any]] { data[key] as? [[String: Any]] ?? [] }
+    /// Options grouped by provider, first-appearance order preserved.
+    var providerGroups: [(provider: String, options: [[String: Any]])] {
+        var order: [String] = []
+        var grouped: [String: [[String: Any]]] = [:]
+        for option in rows("options") {
+            let provider = option.string("provider")
+            if grouped[provider] == nil { order.append(provider) }
+            grouped[provider, default: []].append(option)
+        }
+        return order.map { (provider: $0, options: grouped[$0] ?? []) }
+    }
     func send(_ action: String, _ value: String = "", completion: @escaping (Bool) -> Void = { _ in }) {
         handler.handle(action: action, value: value) { completion($0.boolValue) }
     }
@@ -75,8 +86,13 @@ private struct NativeChatControlView: View {
                         get: { model.text("selected") },
                         set: { model.send("model", $0) }
                     )) {
-                        ForEach(model.rows("options"), id: \.identity) { option in
-                            Text(option.string("title")).tag(option.string("id"))
+                        // Provider-classified, in Model Providers list order.
+                        ForEach(model.providerGroups, id: \.provider) { group in
+                            Section(group.provider) {
+                                ForEach(group.options, id: \.identity) { option in
+                                    Text(option.string("title")).tag(option.string("id"))
+                                }
+                            }
                         }
                     }
                     if let selected, let efforts = selected["efforts"] as? [[String: Any]], !efforts.isEmpty {
@@ -100,7 +116,7 @@ private struct NativeChatControlView: View {
                 .buttonStyle(.plain)
                 .menuOrder(.fixed)
                 .disabled(model.rows("options").isEmpty)
-                .accessibilityLabel([model.text("primary"), model.text("secondaryName")].filter { !$0.isEmpty }.joined(separator: " "))
+                .accessibilityLabel([model.text("chatTitle"), model.text("autoModel")].filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityIdentifier("chat.modelSelector")
             } else if kind == "plus" {
                 // Compose continues to draw the original plus. This clear Menu label

@@ -71,6 +71,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -88,6 +89,7 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -118,6 +120,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -177,7 +180,10 @@ import com.zhousl.aether.data.AgentModeDisplayState
 import com.zhousl.aether.data.AlpineChromeViewerUrl
 import com.zhousl.aether.data.McpServerConfig
 import com.zhousl.aether.data.McpTransportConfig
+import com.zhousl.aether.data.ModelAllowanceFailure
+import com.zhousl.aether.data.ModelAllowanceHealth
 import com.zhousl.aether.data.ModelCatalogInfo
+import com.zhousl.aether.data.ProviderQuotaCache
 import com.zhousl.aether.data.PendingSessionInput
 import com.zhousl.aether.data.ProviderModelOption
 import com.zhousl.aether.data.SessionExecutionState
@@ -209,6 +215,7 @@ import java.util.Locale
 internal fun ConversationTopOverlay(
     modifier: Modifier = Modifier,
     onBodyHeightChanged: (Int) -> Unit,
+    chatTitle: String,
     modelOptions: List<ProviderModelOption>,
     modelCatalogInfo: Map<String, ModelCatalogInfo>,
     selectedModelKey: String,
@@ -232,6 +239,7 @@ internal fun ConversationTopOverlay(
         ) {
             Column {
                 ConversationTopBar(
+                    chatTitle = chatTitle,
                     modelOptions = modelOptions,
                     modelCatalogInfo = modelCatalogInfo,
                     selectedModelKey = selectedModelKey,
@@ -262,6 +270,7 @@ internal fun ConversationTopOverlay(
 @Composable
 internal fun ConversationTopBar(
     modifier: Modifier = Modifier,
+    chatTitle: String,
     modelOptions: List<ProviderModelOption>,
     modelCatalogInfo: Map<String, ModelCatalogInfo>,
     selectedModelKey: String,
@@ -284,6 +293,7 @@ internal fun ConversationTopBar(
         onNewChat = onNewChat,
     ) {
         ConversationModelSelector(
+            chatTitle = chatTitle,
             options = modelOptions,
             modelCatalogInfo = modelCatalogInfo,
             selectedModelKey = selectedModelKey,
@@ -300,6 +310,7 @@ internal fun ConversationTopBar(
 
 @Composable
 internal fun ConversationModelSelector(
+    chatTitle: String,
     options: List<ProviderModelOption>,
     modelCatalogInfo: Map<String, ModelCatalogInfo>,
     selectedModelKey: String,
@@ -318,8 +329,16 @@ internal fun ConversationModelSelector(
     val menuVisibility = remember { MutableTransitionState(false) }
     menuVisibility.targetState = expanded
     val density = LocalDensity.current
-    val menuWidth = 242.dp
-    val selectedOption = options.firstOrNull { it.key == menuSelectedModelKey } ?: options.firstOrNull()
+    val configuration = LocalConfiguration.current
+    // Compact panel under the centered header: never the whole screen.
+    val menuWidth = minOf(340, configuration.screenWidthDp - 32).dp
+    val menuMaxHeight = (configuration.screenHeightDp * 0.6f).dp
+    // Header tracks the chat's live working model: scan winner /
+    // failover updates selectedModelKey and the Auto line follows.
+    // While the panel is open, the in-menu pick drives the highlight.
+    val effectiveSelectedKey = if (expanded) menuSelectedModelKey else selectedModelKey
+    val selectedOption = options.firstOrNull { it.key == effectiveSelectedKey }
+        ?: options.firstOrNull()
     val supportedThinkingLevels = selectedOption?.let { option ->
         thinkingLevelsByProviderModel[thinkingCatalogKey(option.piProviderId, option.modelId)]
     }.orEmpty()
@@ -342,12 +361,17 @@ internal fun ConversationModelSelector(
         ?: selectedOption?.chatLabel
         ?: fallbackLabel
 
+    val headerTitle = chatTitle.trim().ifBlank { stringResource(R.string.common_new_chat) }
+    val autoModelLabel = stringResource(
+        R.string.chat_header_auto_model,
+        selectedOption?.modelId?.substringAfterLast('/') ?: fallbackLabel,
+    )
     Box(
         modifier = modifier,
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier.height(38.dp)
+            modifier = Modifier
                 .onGloballyPositioned { coordinates ->
                     val bounds = coordinates.boundsInWindow()
                     anchorHeightPx = bounds.height.toInt()
@@ -361,7 +385,7 @@ internal fun ConversationModelSelector(
                     .background(ChatGptControlShadow),
             )
             Row(
-                modifier = Modifier.height(38.dp)
+                modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(AetherSurfaceHigh.copy(alpha = 0.92f))
                     .border(1.dp, AetherOutlineSoft, RoundedCornerShape(999.dp))
@@ -370,34 +394,46 @@ internal fun ConversationModelSelector(
                         menuSelectedModelKey = selectedModelKey
                         showingReasoningEffort = false
                         expanded = true
-                },
+                    }
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
-                if (selectedDisplay != null) {
-                    SelectedModelDisplay(
-                        displayName = selectedDisplay,
-                        modifier = Modifier
-                            .widthIn(max = 240.dp)
-                            .padding(horizontal = 17.dp),
-                    )
-                } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.widthIn(max = 250.dp),
+                ) {
                     Text(
-                        text = fallbackLabel,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Normal),
+                        text = headerTitle,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                         color = AetherOnSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .widthIn(max = 220.dp)
-                            .padding(horizontal = 17.dp),
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = autoModelLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AetherOnSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = AetherOnSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
 
         if (menuVisibility.currentState || menuVisibility.targetState) {
             Popup(
-                alignment = Alignment.TopStart,
+                alignment = Alignment.TopCenter,
                 offset = IntOffset(0, anchorHeightPx + with(density) { 10.dp.roundToPx() }),
                 onDismissRequest = { expanded = false },
                 properties = PopupProperties(
@@ -464,9 +500,11 @@ internal fun ConversationModelSelector(
                         },
                         modifier = Modifier
                             .width(menuWidth)
+                            .heightIn(max = menuMaxHeight)
                             .shadow(14.dp, RoundedCornerShape(22.dp), ambientColor = AetherScrim, spotColor = AetherScrim)
                             .clip(RoundedCornerShape(22.dp))
-                            .background(AetherSurface)
+                            .background(AetherSurface.copy(alpha = 0.97f))
+                            .border(1.dp, AetherOutlineSoft, RoundedCornerShape(22.dp))
                             .padding(vertical = 5.dp),
                         label = "conversation-model-menu-mode",
                     ) {
@@ -483,6 +521,7 @@ internal fun ConversationModelSelector(
                             )
                         } else {
                             ConversationModelListMenu(
+                                maxHeight = menuMaxHeight,
                                 options = options,
                                 modelCatalogInfo = modelCatalogInfo,
                                 selectedOption = selectedOption,
@@ -601,8 +640,10 @@ internal fun ConversationReasoningEffortMenu(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ConversationModelListMenu(
+    maxHeight: Dp,
     options: List<ProviderModelOption>,
     modelCatalogInfo: Map<String, ModelCatalogInfo>,
     selectedOption: ProviderModelOption?,
@@ -611,6 +652,15 @@ internal fun ConversationModelListMenu(
     onReasoningEffortClick: () -> Unit,
     onSelected: (ProviderModelOption) -> Unit,
 ) {
+    // Provider-classified: options arrive in Model Providers list order
+    // (scan order); group by provider, preserving that order. Pooled
+    // siblings sharing a base URL classify under one provider header.
+    val groups = remember(options) {
+        options.groupBy { option ->
+            option.baseUrl.trim().trimEnd('/').lowercase()
+                .ifBlank { option.providerConfigId }
+        }.values.toList()
+    }
     Column(
         horizontalAlignment = Alignment.Start,
     ) {
@@ -621,19 +671,98 @@ internal fun ConversationModelListMenu(
                 onClick = onReasoningEffortClick,
             )
         }
-        Column(
-            modifier = Modifier
-                .heightIn(max = 312.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.Start,
+        val listState = rememberLazyListState()
+        Box(
+            modifier = Modifier.heightIn(max = maxHeight),
         ) {
-            options.forEach { option ->
-                ConversationModelMenuRow(
-                    label = option.chatLabel,
-                    catalogInfo = modelCatalogInfo[option.key],
-                    selected = option.key == selectedOption?.key,
-                    onClick = { onSelected(option) },
-                )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.padding(end = 10.dp),
+                horizontalAlignment = Alignment.Start,
+            ) {
+                groups.forEach { group ->
+                    val head = group.first()
+                    stickyHeader(key = "provider-" + head.providerConfigId + head.baseUrl) {
+                        val quotaRemaining = remember(group) {
+                            ProviderQuotaCache.cachedApiRemaining(head)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(AetherSurface.copy(alpha = 0.97f))
+                                .padding(start = 19.dp, end = 14.dp, top = 10.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = head.providerName,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = AetherOnSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (quotaRemaining != null) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.settings_provider_quota_remaining,
+                                        formatTokenCount(quotaRemaining),
+                                        stringResource(
+                                            R.string.settings_provider_quota_unit_tokens,
+                                        ),
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AetherOnSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    items(group, key = { it.key }) { option ->
+                        val paidNoBalance = ModelAllowanceHealth.isSkipped(option) &&
+                            ModelAllowanceHealth.failureOf(option) ==
+                            ModelAllowanceFailure.PaymentRequired
+                        ConversationModelMenuRow(
+                            label = option.modelId.substringAfterLast('/'),
+                            catalogInfo = modelCatalogInfo[option.key],
+                            selected = option.key == selectedOption?.key,
+                            dimmed = paidNoBalance,
+                            hint = if (paidNoBalance) {
+                                stringResource(R.string.chat_picker_paid_no_balance)
+                            } else {
+                                null
+                            },
+                            onClick = { onSelected(option) },
+                        )
+                    }
+                }
+            }
+            // Visible scrollbar thumb for the bounded panel.
+            val layout = listState.layoutInfo
+            val total = layout.totalItemsCount
+            val visible = layout.visibleItemsInfo
+            if (total > 0 && visible.isNotEmpty() && visible.size < total) {
+                val firstIndex = visible.first().index
+                val thumbFraction = (visible.size.toFloat() / total).coerceIn(0.08f, 1f)
+                val offsetFraction = (firstIndex.toFloat() / total)
+                    .coerceIn(0f, 1f - thumbFraction)
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(4.dp)
+                        .padding(vertical = 8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(maxHeight * thumbFraction)
+                            .offset(y = maxHeight * offsetFraction)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(AetherOnSurfaceVariant.copy(alpha = 0.45f)),
+                    )
+                }
             }
         }
     }
@@ -644,8 +773,11 @@ internal fun ConversationModelMenuRow(
     label: String,
     catalogInfo: ModelCatalogInfo?,
     selected: Boolean,
+    dimmed: Boolean = false,
+    hint: String? = null,
     onClick: () -> Unit,
 ) {
+    val contentAlpha = if (dimmed) 0.45f else 1f
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -661,15 +793,25 @@ internal fun ConversationModelMenuRow(
             catalogInfo = catalogInfo,
             modifier = Modifier.size(22.dp),
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Normal),
-            color = AetherOnSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Start,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Normal),
+                color = AetherOnSurface.copy(alpha = contentAlpha),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Start,
+            )
+            if (hint != null) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AetherOnSurfaceVariant.copy(alpha = contentAlpha),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (selected) {
             Icon(
                 imageVector = Icons.Rounded.Check,

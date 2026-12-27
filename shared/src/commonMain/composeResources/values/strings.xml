@@ -157,6 +157,8 @@
     <string name="chat_attachment_count_other">%1$d attachments</string>
     <string name="chat_select_model">Select model</string>
     <string name="chat_model">Model</string>
+    <string name="chat_header_auto_model">Auto : %1$s</string>
+    <string name="chat_picker_paid_no_balance">paid · no balance</string>
     <string name="chat_reasoning_effort">Reasoning effort</string>
     <string name="chat_reasoning_effort_choose">Choose reasoning effort</string>
     <string name="chat_reasoning_effort_off">Off</string>
