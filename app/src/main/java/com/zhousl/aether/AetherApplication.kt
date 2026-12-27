@@ -277,6 +277,12 @@ class AetherAppRuntime(
         }
         appScope.launch {
             settingsRepository.migrateLegacyProvidersToPi()
+            // Pool already-installed same-base-URL duplicates into one
+            // provider token and remap session model selections.
+            val providerConfigIdRemap = settingsRepository.mergePooledProviderConfigs()
+            if (providerConfigIdRemap.isNotEmpty()) {
+                chatRepository.remapSessionModelKeys(providerConfigIdRemap)
+            }
         }
         appScope.launch {
             settingsRepository.repairBuiltInSkillSelectionDefaults()

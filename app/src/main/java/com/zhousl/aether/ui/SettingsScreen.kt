@@ -449,6 +449,7 @@ fun SettingsScreen(
     defaultNamingModelKey: String,
     defaultCompactingModelKey: String,
     providerConfigs: List<LlmProviderConfig>,
+    providerKeyUsage: Map<String, com.zhousl.aether.data.ProviderKeyUsageTotals> = emptyMap(),
     usageStatisticsSnapshots: List<ChatUsageStatisticsSnapshot>,
     scheduledTasks: List<ScheduledTask>,
     termuxSetupState: TermuxSetupState,
@@ -792,6 +793,7 @@ fun SettingsScreen(
 
             SettingsPage.Providers -> ProvidersListPage(
                 providerConfigs = providerConfigs,
+                providerKeyUsage = providerKeyUsage,
                 onSetProviderEnabled = onSetProviderEnabled,
                 onOpenDefaultModels = { currentPage = SettingsPage.DefaultModels.name },
                 onEdit = { id ->

@@ -766,6 +766,37 @@ class SessionExecutionManager(
             // a "__model_scan__:<state>" marker; the chat renders it as a
             // compact 3-line fading block, tap to expand in place. With a
             // working sticky model no scan happens and no block appears.
+            // Single provider token in scan lines: a key pool presents
+            // under one clean provider name, key rotation shown as
+            // "Inferway · key 3/10", never as separate providers.
+            fun pooledScanProviderName(configId: String): String {
+                val config = turnProviderConfigs.firstOrNull { it.id == configId }
+                    ?: return attemptSettings.piProviderId
+                val poolMembers = turnProviderConfigs.filter { other ->
+                    other.piProviderId == config.piProviderId &&
+                        other.baseUrl.trim().trimEnd('/').equals(
+                            config.baseUrl.trim().trimEnd('/'),
+                            ignoreCase = true,
+                        )
+                }
+                return pooledProviderDisplayName(poolMembers.map { it.name })
+                    .ifBlank { config.name }
+            }
+            fun pooledScanKeyCount(configId: String): Int {
+                val config = turnProviderConfigs.firstOrNull { it.id == configId }
+                    ?: return 0
+                return turnProviderConfigs
+                    .filter { other ->
+                        other.piProviderId == config.piProviderId &&
+                            other.baseUrl.trim().trimEnd('/').equals(
+                                config.baseUrl.trim().trimEnd('/'),
+                                ignoreCase = true,
+                            )
+                    }
+                    .flatMap { it.effectiveApiKeys() }
+                    .distinct()
+                    .size
+            }
             val scanAttempts = mutableListOf<String>()
             var scanBlockId: String? = null
             var scanFinalized = false
@@ -977,14 +1008,30 @@ class SessionExecutionManager(
                         providerConfigId = attemptSettings.providerConfigId,
                         apiKey = attemptSettings.apiKey,
                         durationMillis = keyFailure.cooldownMillis,
+                        isAuthError = keyFailure.isAuthError,
                     )
                     val attemptConfig = turnProviderConfigs
                         .firstOrNull { it.id == attemptSettings.providerConfigId }
+                    // Pool spans sibling configs on the same base URL too,
+                    // so rotation works even before startup merge runs.
+                    val keyPool = attemptConfig?.let { config ->
+                        turnProviderConfigs
+                            .filter { other ->
+                                other.piProviderId == config.piProviderId &&
+                                    other.baseUrl.trim().trimEnd('/').equals(
+                                        config.baseUrl.trim().trimEnd('/'),
+                                        ignoreCase = true,
+                                    )
+                            }
+                            .flatMap { it.effectiveApiKeys() }
+                            .distinct()
+                    }.orEmpty()
                     val nextKey = attemptConfig
-                        ?.let { ProviderKeyCooldowns.firstAvailableKey(it) }
+                        ?.let {
+                            ProviderKeyCooldowns.firstAvailableKey(it.id, keyPool)
+                        }
                         ?.takeIf { it != attemptSettings.apiKey }
                     if (attemptConfig != null && nextKey != null) {
-                        val keyPool = attemptConfig.effectiveApiKeys()
                         val failedKeyIndex = keyPool.indexOf(attemptSettings.apiKey)
                         diagnosticLogger.event(
                             category = "session",
@@ -999,12 +1046,14 @@ class SessionExecutionManager(
                                 "error" to errorText,
                             ),
                         )
-                        scanAttempts += "✗ ${attemptSettings.modelId} · ${attemptConfig.name} · " +
+                        scanAttempts += "✗ ${attemptSettings.modelId} · " +
+                            "${pooledScanProviderName(attemptConfig.id)} · " +
                             "key ${failedKeyIndex + 1}/${keyPool.size} " +
                             (if (keyFailure.isAuthError) "rejected" else "limit hit") +
                             (errorCode?.let { " ($it)" } ?: "")
                         updateModelScanBlock(
-                            summary = "Scanning models — ${attemptSettings.modelId}, " +
+                            summary = "Scanning models — ${attemptSettings.modelId} · " +
+                                "${pooledScanProviderName(attemptConfig.id)}, " +
                                 "trying key ${keyPool.indexOf(nextKey) + 1}/${keyPool.size}",
                             state = "scanning",
                         )
@@ -1018,11 +1067,11 @@ class SessionExecutionManager(
                     // way, skip the whole provider.
                     failedProviderConfigIds += attemptSettings.providerConfigId
                 }
-                val failedProviderName = turnProviderConfigs
-                    .firstOrNull { it.id == attemptSettings.providerConfigId }
-                    ?.name
-                    ?: attemptSettings.piProviderId
-                val failedAttemptLine = "✗ ${attemptSettings.modelId} · $failedProviderName · " +
+                val failedProviderName = pooledScanProviderName(attemptSettings.providerConfigId)
+                val failedPoolKeyCount = pooledScanKeyCount(attemptSettings.providerConfigId)
+                val failedAttemptLine = "✗ ${attemptSettings.modelId} · $failedProviderName" +
+                    (if (failedPoolKeyCount > 1) " ($failedPoolKeyCount keys pooled)" else "") +
+                    " · " +
                     "failed" + (errorCode?.let { " ($it)" } ?: "") +
                     errorText
                         .replace(attemptSettings.apiKey.ifBlank { "\u0000" }, "•••")
@@ -1098,11 +1147,17 @@ class SessionExecutionManager(
                 !scanFinalized
             ) {
                 if (result.isSuccess) {
-                    val winnerProviderName = turnProviderConfigs
-                        .firstOrNull { it.id == attemptSettings.providerConfigId }
-                        ?.name
-                        ?: attemptSettings.piProviderId
-                    scanAttempts += "✓ ${attemptSettings.modelId} · $winnerProviderName · replied"
+                    val winnerProviderName =
+                        pooledScanProviderName(attemptSettings.providerConfigId)
+                    val winnerPoolKeyCount =
+                        pooledScanKeyCount(attemptSettings.providerConfigId)
+                    scanAttempts += "✓ ${attemptSettings.modelId} · $winnerProviderName" +
+                        (if (winnerPoolKeyCount > 1) {
+                            " ($winnerPoolKeyCount keys pooled)"
+                        } else {
+                            ""
+                        }) +
+                        " · replied"
                     updateModelScanBlock(
                         summary = "Model scan — ${attemptSettings.modelId} " +
                             "(${triedModelKeys.size} models tried)",
@@ -1141,6 +1196,27 @@ class SessionExecutionManager(
             val thoughtDurationMillis = (System.currentTimeMillis() - turnStartedAtMillis).coerceAtLeast(0L)
             val turnCompletedAtMillis = System.currentTimeMillis()
             val estimatedTokenUsage = estimateRequestTokenUsage(request)
+            // Pooled accounting: consumption lands on the key that
+            // actually replied; the provider token's combined figure is
+            // the sum across its pooled keys. API-reported usage when
+            // the response carries it, local estimate otherwise.
+            result.getOrNull()?.let { turnResult ->
+                val apiTokens = turnResult.tokenUsage
+                    ?.withMissingTotalResolved()?.totalTokens
+                val consumedTokens = apiTokens ?: (
+                    (estimatedTokenUsage.totalTokens ?: 0L) +
+                        approximateReasoningTokenCount(turnResult.assistantText).toLong()
+                    )
+                if (attemptSettings.apiKey.isNotBlank() && consumedTokens > 0L) {
+                    scope.launch(Dispatchers.IO) {
+                        settingsRepository.recordProviderKeyUsage(
+                            apiKey = attemptSettings.apiKey,
+                            tokensConsumed = consumedTokens,
+                            apiReported = apiTokens != null,
+                        )
+                    }
+                }
+            }
             val completion = result.fold(
                 onSuccess = { turnResult ->
                     val estimatedOutputTokens = approximateReasoningTokenCount(turnResult.assistantText).toLong()
@@ -1358,8 +1434,19 @@ class SessionExecutionManager(
         if (settings.providerAuthMethod != ProviderAuthMethod.ApiKey) return settings
         val config = providerConfigs.firstOrNull { it.id == settings.providerConfigId }
             ?: return settings
-        if (config.effectiveApiKeys().size <= 1) return settings
-        val availableKey = ProviderKeyCooldowns.firstAvailableKey(config) ?: return settings
+        val keyPool = providerConfigs
+            .filter { other ->
+                other.piProviderId == config.piProviderId &&
+                    other.baseUrl.trim().trimEnd('/').equals(
+                        config.baseUrl.trim().trimEnd('/'),
+                        ignoreCase = true,
+                    )
+            }
+            .flatMap { it.effectiveApiKeys() }
+            .distinct()
+        if (keyPool.size <= 1) return settings
+        val availableKey = ProviderKeyCooldowns.firstAvailableKey(config.id, keyPool)
+            ?: return settings
         return if (availableKey == settings.apiKey) settings else settings.copy(apiKey = availableKey)
     }
 

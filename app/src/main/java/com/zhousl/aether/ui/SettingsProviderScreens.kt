@@ -193,6 +193,11 @@ import com.zhousl.aether.data.availableModelOptions
 import com.zhousl.aether.data.availableModels
 import com.zhousl.aether.data.enabledModels
 import com.zhousl.aether.data.ProviderAuthMethod
+import com.zhousl.aether.data.ProviderKeyCooldowns
+import com.zhousl.aether.data.effectiveApiKeys
+import com.zhousl.aether.data.pooledProviderDisplayName
+import com.zhousl.aether.data.pooledUsageTotals
+import com.zhousl.aether.data.providerKeyUsageId
 import com.zhousl.aether.data.pi.PiProviderAuthState
 import com.zhousl.aether.data.findModelOption
 import com.zhousl.aether.data.normalizeLlmInactivityReconnectTimeoutSeconds
@@ -438,6 +443,7 @@ internal fun TermuxEnvironmentVariablesSection(
 @Composable
 internal fun ProvidersListPage(
     providerConfigs: List<LlmProviderConfig>,
+    providerKeyUsage: Map<String, com.zhousl.aether.data.ProviderKeyUsageTotals> = emptyMap(),
     onSetProviderEnabled: (String, Boolean) -> Unit,
     onOpenDefaultModels: () -> Unit,
     onEdit: (String) -> Unit,
@@ -481,6 +487,7 @@ internal fun ProvidersListPage(
             providerConfigs.forEach { config ->
                 ProviderCard(
                     config = config,
+                    providerKeyUsage = providerKeyUsage,
                     onEnabledChange = { enabled -> onSetProviderEnabled(config.id, enabled) },
                     onEdit = { onEdit(config.id) },
                     onRemove = { onRemove(config.id) },
@@ -608,6 +615,7 @@ internal fun DefaultModelsPage(
 @Composable
 internal fun ProviderCard(
     config: LlmProviderConfig,
+    providerKeyUsage: Map<String, com.zhousl.aether.data.ProviderKeyUsageTotals> = emptyMap(),
     onEnabledChange: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
@@ -615,13 +623,31 @@ internal fun ProviderCard(
     val availableModels = config.availableModels()
     val enabledModels = config.enabledModels()
     val provider = PiProviderCatalog.resolve(config.piProviderId)
+    // Single provider token: pooled keys show as one aggregate line with
+    // health counts, never as per-key rows.
+    val keyPoolHealth = if (config.authMethod == ProviderAuthMethod.ApiKey) {
+        ProviderKeyCooldowns.poolHealth(config)
+    } else {
+        null
+    }
 
-    Row(
+    // Combined balance figure for the single provider token: local
+    // consumption summed across every pooled key/account. No provider
+    // exposes per-key balance, so this is labelled a local count.
+    val pooledUsage = config.pooledUsageTotals(providerKeyUsage)
+    var poolExpanded by rememberSaveable(config.id) { mutableStateOf(false) }
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(AetherSurface)
+            .clickable(enabled = (keyPoolHealth?.totalKeys ?: 0) > 1) {
+                poolExpanded = !poolExpanded
+            }
             .padding(16.dp),
+    ) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
@@ -640,7 +666,12 @@ internal fun ProviderCard(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = config.name,
+                text = if ((keyPoolHealth?.totalKeys ?: 0) > 1) {
+                    pooledProviderDisplayName(listOf(config.name))
+                        .ifBlank { config.name }
+                } else {
+                    config.name
+                },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = AetherOnSurface,
@@ -649,7 +680,19 @@ internal fun ProviderCard(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "${provider.displayName} · ${config.providerId}",
+                text = when {
+                    keyPoolHealth == null -> provider.displayName
+                    keyPoolHealth.totalKeys > 1 -> stringResource(
+                        R.string.settings_provider_key_pool_health,
+                        keyPoolHealth.totalKeys,
+                        keyPoolHealth.availableKeys,
+                        keyPoolHealth.limitedKeys,
+                        keyPoolHealth.deadKeys,
+                    )
+                    keyPoolHealth.totalKeys == 1 ->
+                        stringResource(R.string.settings_provider_single_key)
+                    else -> provider.displayName
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = AetherOnSurfaceVariant,
                 maxLines = 1,
@@ -663,6 +706,19 @@ internal fun ProviderCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (pooledUsage.tokensConsumed > 0L) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(
+                        R.string.settings_provider_pooled_usage,
+                        formatPooledTokenCount(pooledUsage.tokensConsumed),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AetherOnSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         IconButton(onClick = onEdit) {
@@ -681,6 +737,33 @@ internal fun ProviderCard(
             )
         }
     }
+    // Per-key breakdown only in the expanded detail view.
+    if (poolExpanded && (keyPoolHealth?.totalKeys ?: 0) > 1) {
+        Spacer(Modifier.height(10.dp))
+        val keys = config.effectiveApiKeys()
+        keys.forEachIndexed { index, key ->
+            val totals = providerKeyUsage[providerKeyUsageId(key)]
+            Text(
+                text = stringResource(
+                    R.string.settings_provider_key_usage_detail,
+                    index + 1,
+                    keys.size,
+                    formatPooledTokenCount(totals?.tokensConsumed ?: 0L),
+                    ProviderKeyCooldowns.keyState(config, key),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = AetherOnSurfaceVariant,
+                modifier = Modifier.padding(start = 62.dp, top = 2.dp),
+            )
+        }
+    }
+    }
+}
+
+private fun formatPooledTokenCount(tokens: Long): String = when {
+    tokens >= 1_000_000L -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
+    tokens >= 1_000L -> String.format(Locale.US, "%.1fK", tokens / 1_000.0)
+    else -> tokens.toString()
 }
 
 @Composable
@@ -791,7 +874,14 @@ internal fun ModelSelectionListPage(
                 CardDivider()
                 ModelSelectionListRow(
                     title = option.fullLabel,
-                    subtitle = option.providerName,
+                    subtitle = if (option.apiKeys.size > 1) {
+                        option.providerName + " · " + stringResource(
+                            R.string.settings_provider_keys_pooled,
+                            option.apiKeys.size,
+                        )
+                    } else {
+                        option.providerName
+                    },
                     selected = option.key == selectedOption?.key,
                     onClick = { onSelected(option.key) },
                 )

@@ -419,6 +419,43 @@ fun LlmProviderConfig.effectiveApiKeys(): List<String> {
 fun parseProviderApiKeys(value: String): List<String> =
     value.lines().map(String::trim).filter(String::isNotEmpty).distinct()
 
+/**
+ * Clean single-token name for a pooled provider: strips the numeric suffix
+ * users add to duplicate configs ("inferway2", "Inferway 5", "Malibu 1"
+ * all become the base name). A lone name without a suffix is returned
+ * trimmed but otherwise untouched.
+ */
+fun pooledProviderBaseName(name: String): String {
+    val trimmed = name.trim()
+    val stripped = trimmed.replace(Regex("""[\s_-]*\d+$"""), "").trim()
+    return stripped.ifBlank { trimmed }
+}
+
+/**
+ * Picks the display name for a merged key pool from its member names: the
+ * most common cleaned base name wins (so "inferway.ai" + "inferway2" +
+ * "Inferway 5" presents as one "Inferway"), ties go to the earliest member.
+ */
+fun pooledProviderDisplayName(memberNames: List<String>): String {
+    val cleaned = memberNames.map(::pooledProviderBaseName).filter(String::isNotBlank)
+    if (cleaned.isEmpty()) return ""
+    val winner = cleaned
+        .groupingBy { it.lowercase() }
+        .eachCount()
+        .entries
+        .maxWithOrNull(
+            compareBy<Map.Entry<String, Int>> { it.value }
+                .thenBy { entry -> -cleaned.indexOfFirst { it.lowercase() == entry.key } }
+        )
+        ?.key
+        ?: return cleaned.first()
+    // Prefer a capitalised variant of the winning base name when one exists.
+    val variant = cleaned.firstOrNull {
+        it.lowercase() == winner && it.firstOrNull()?.isUpperCase() == true
+    } ?: cleaned.first { it.lowercase() == winner }
+    return variant.replaceFirstChar { it.uppercaseChar() }
+}
+
 fun LlmProviderConfig.isSharedProviderSetupValid(): Boolean = isProviderSetupValid(
     piProviderId = piProviderId,
     authMethod = authMethod,
@@ -709,15 +746,47 @@ fun List<LlmProviderConfig>.availableModelOptions(
     val modelsByConfig = scopedConfigs.map { config ->
         config to if (includeDisabledModels) config.availableModels() else config.enabledModels()
     }
-    val modelCounts = modelsByConfig
+    // Single provider token: configs sharing a base URL (a key pool that
+    // has not been merged yet, e.g. differing headers kept them separate)
+    // present each model once, with every config's keys pooled behind the
+    // first config. The picker never shows Inferway x10 duplicates.
+    fun poolKey(config: LlmProviderConfig): String? =
+        if (config.authMethod == ProviderAuthMethod.ApiKey && config.baseUrl.isNotBlank()) {
+            config.piProviderId.trim() + "\u0000" +
+                config.baseUrl.trim().trimEnd('/').lowercase()
+        } else {
+            null
+        }
+    val pooledKeysByPool = modelsByConfig
+        .map { it.first }
+        .groupBy(::poolKey)
+        .mapValues { (_, configs) ->
+            configs.flatMap { it.effectiveApiKeys() }.distinct()
+        }
+    val pooledNamesByPool = modelsByConfig
+        .map { it.first }
+        .groupBy(::poolKey)
+        .mapValues { (_, configs) -> pooledProviderDisplayName(configs.map { it.name }) }
+    val seenPoolModels = mutableSetOf<String>()
+    val dedupedModelsByConfig = modelsByConfig.map { (config, models) ->
+        val key = poolKey(config)
+        config to if (key == null) {
+            models
+        } else {
+            models.filter { modelId -> seenPoolModels.add(key + "\u0000" + modelId) }
+        }
+    }
+    val modelCounts = dedupedModelsByConfig
         .flatMap { (config, models) -> models.map { modelId -> modelId to config.id } }
         .groupingBy { it.first }
         .eachCount()
 
-    return modelsByConfig.flatMap { (config, models) ->
+    return dedupedModelsByConfig.flatMap { (config, models) ->
         models.map { modelId ->
             val providerId = config.providerId.trim()
-            val providerName = config.name.trim().ifBlank { providerId }
+            val providerName = pooledNamesByPool[poolKey(config)]
+                ?.takeIf(String::isNotBlank)
+                ?: config.name.trim().ifBlank { providerId }
             val normalizedModelId = modelId.trim()
             val fullLabel = "$providerId/$normalizedModelId"
             ProviderModelOption(
@@ -739,7 +808,7 @@ fun List<LlmProviderConfig>.availableModelOptions(
                 developerRoleUnsupported = config.developerRoleUnsupported,
                 fullLabel = fullLabel,
                 chatLabel = if ((modelCounts[normalizedModelId] ?: 0) > 1) fullLabel else normalizedModelId,
-                apiKeys = config.effectiveApiKeys(),
+                apiKeys = pooledKeysByPool[poolKey(config)] ?: config.effectiveApiKeys(),
             )
         }
     }.sortedWith(
@@ -855,7 +924,8 @@ data class MergedProviderConfigs(
  * into one provider holding every key, like a router's key pool. Anything
  * that could change request behaviour (headers, env vars, OAuth, service
  * tier, compatibility flags) keeps configs separate. The first config of a
- * group survives (its id/name/providerId); callers remap stored model keys
+ * group survives (its id; name/providerId become the pool's clean base
+ * name so it presents as a single provider token); callers remap stored model keys
  * with [remapModelOptionKey] / [withRemappedProviderConfigIds].
  */
 fun mergeSameBaseUrlProviderConfigs(
@@ -880,21 +950,48 @@ fun mergeSameBaseUrlProviderConfigs(
     val remap = mutableMapOf<String, String>()
     val merged = mutableListOf<LlmProviderConfig>()
     val survivorIndexByGroup = mutableMapOf<String, Int>()
+    val memberNamesBySurvivorIndex = mutableMapOf<Int, MutableList<String>>()
     for (config in configs) {
         val key = groupKey(config)
         val survivorIndex = key?.let(survivorIndexByGroup::get)
         if (key == null || survivorIndex == null) {
-            if (key != null) survivorIndexByGroup[key] = merged.size
+            if (key != null) {
+                survivorIndexByGroup[key] = merged.size
+                memberNamesBySurvivorIndex[merged.size] = mutableListOf(config.name)
+            }
             merged += config
             continue
         }
         val survivor = merged[survivorIndex]
+        val memberNames = memberNamesBySurvivorIndex.getOrPut(survivorIndex) {
+            mutableListOf(survivor.name)
+        }
+        memberNames += config.name
+        // Single provider token: the pool presents under one clean base
+        // name (inferway2 / Inferway 5 -> Inferway), never a numbered
+        // duplicate. providerId follows the clean name when it stays
+        // unique across the remaining configs.
+        val cleanName = pooledProviderDisplayName(memberNames)
+            .ifBlank { survivor.name }
+        val cleanProviderId = cleanName.sanitizeProviderId()
+        val providerIdTaken = merged.withIndex().any { (index, other) ->
+            index != survivorIndex && other.providerId == cleanProviderId
+        } || configs.any { other ->
+            other.id != survivor.id && other.id != config.id &&
+                groupKey(other) != key && other.providerId == cleanProviderId
+        }
         val keys = (survivor.effectiveApiKeys() + config.effectiveApiKeys()).distinct()
         val manualModelIds = normalizeStringList(survivor.manualModelIds + config.manualModelIds)
         val cachedModels = normalizeStringList(survivor.cachedModels + config.cachedModels)
         val enabledModelIds = normalizeStringList(survivor.enabledModelIds + config.enabledModelIds)
             .filter { it in cachedModels || it in manualModelIds }
         merged[survivorIndex] = survivor.copy(
+            name = cleanName,
+            providerId = if (cleanProviderId.isNotBlank() && !providerIdTaken) {
+                cleanProviderId
+            } else {
+                survivor.providerId
+            },
             apiKey = keys.firstOrNull().orEmpty(),
             apiKeys = keys,
             modelId = survivor.modelId.takeIf(String::isNotBlank)

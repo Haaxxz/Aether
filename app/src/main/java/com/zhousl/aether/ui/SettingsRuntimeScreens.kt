@@ -174,6 +174,7 @@ import com.zhousl.aether.data.ChatUsageStatisticsSnapshot
 import com.zhousl.aether.data.AppLanguage
 import com.zhousl.aether.data.AppThemeMode
 import com.zhousl.aether.data.LlmProviderConfig
+import com.zhousl.aether.data.effectiveApiKeys
 import com.zhousl.aether.data.PiProviderCatalog
 import com.zhousl.aether.data.LocalRuntimeId
 import com.zhousl.aether.data.InstalledPiExtension
@@ -1312,7 +1313,14 @@ internal fun DeveloperSettingsPage(
                         Spacer(Modifier.height(16.dp))
                         SettingsToggleRow(
                             title = config.name,
-                            subtitle = config.providerId,
+                            subtitle = if (config.effectiveApiKeys().size > 1) {
+                                stringResource(
+                                    R.string.settings_provider_keys_pooled,
+                                    config.effectiveApiKeys().size,
+                                )
+                            } else {
+                                config.baseUrl
+                            },
                             checked = true,
                             onCheckedChange = { enabled ->
                                 if (!enabled) onClearDeveloperRoleFallback(config.id)

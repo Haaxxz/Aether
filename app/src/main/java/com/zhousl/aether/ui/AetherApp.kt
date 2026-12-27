@@ -1190,6 +1190,7 @@ private fun AetherAppContent(
                     defaultNamingModelKey = uiState.settings.defaultNamingModelKey,
                     defaultCompactingModelKey = uiState.settings.defaultCompactingModelKey,
                     providerConfigs = uiState.providerConfigs,
+                    providerKeyUsage = uiState.providerKeyUsage,
                     usageStatisticsSnapshots = uiState.usageStatisticsSnapshots,
                     scheduledTasks = uiState.scheduledTasks,
                     termuxSetupState = effectiveTermuxSetupState,

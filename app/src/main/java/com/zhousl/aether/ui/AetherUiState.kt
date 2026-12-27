@@ -315,6 +315,7 @@ data class AetherUiState(
     val mcpServers: List<McpServerConfig> = emptyList(),
     val scheduledTasks: List<ScheduledTask> = emptyList(),
     val providerConfigs: List<LlmProviderConfig> = emptyList(),
+    val providerKeyUsage: Map<String, com.zhousl.aether.data.ProviderKeyUsageTotals> = emptyMap(),
     val modelCatalogInfo: Map<String, com.zhousl.aether.data.ModelCatalogInfo> = emptyMap(),
     val thinkingLevelsByProviderModel: Map<String, List<String>> = emptyMap(),
     val thinkingLevelClampsByProviderModel: Map<String, Map<String, String>> = emptyMap(),

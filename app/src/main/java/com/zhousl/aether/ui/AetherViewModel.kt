@@ -402,6 +402,11 @@ class AetherViewModel(
             }
         }
         viewModelScope.launch {
+            settingsRepository.providerKeyUsage.collect { usage ->
+                _uiState.update { current -> current.copy(providerKeyUsage = usage) }
+            }
+        }
+        viewModelScope.launch {
             scheduledTaskManager.scheduledTasks.collect { tasks ->
                 _uiState.update { current -> current.copy(scheduledTasks = tasks) }
             }

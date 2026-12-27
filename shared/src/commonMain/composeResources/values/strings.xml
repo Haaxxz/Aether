@@ -401,6 +401,11 @@
     <string name="settings_add_provider">Add Provider</string>
     <string name="settings_edit_provider">Edit Provider</string>
     <string name="settings_provider_models_enabled_count">%1$d of %2$d models enabled</string>
+    <string name="settings_provider_keys_pooled">%1$d keys pooled</string>
+    <string name="settings_provider_key_pool_health">%1$d keys pooled · %2$d available · %3$d limited · %4$d dead</string>
+    <string name="settings_provider_single_key">1 key</string>
+    <string name="settings_provider_pooled_usage">%1$s tokens used (local count, summed across keys)</string>
+    <string name="settings_provider_key_usage_detail">key %1$d/%2$d · %3$s tokens · %4$s</string>
     <string name="settings_no_enabled_models_available">No enabled models available</string>
     <string name="settings_enable_provider_model_first">Enable at least one provider model first, then return here to choose a default.</string>
     <string name="settings_search_models">Search models</string>
@@ -501,8 +506,8 @@
     <string name="provider_form_environment_name">Variable</string>
     <string name="provider_form_environment_value">Value</string>
     <string name="provider_form_remove_environment">Remove provider environment variable</string>
-    <string name="provider_form_api_key">API Key</string>
-    <string name="provider_form_api_keys_hint">One API key per line. Keys rotate automatically when one hits a limit or is rejected.</string>
+    <string name="provider_form_api_key">API Keys (pooled)</string>
+    <string name="provider_form_api_keys_hint">One API key per line. All keys pool behind this single provider and rotate automatically when one hits a limit or is rejected.</string>
     <string name="provider_form_base_url">Base URL</string>
     <string name="provider_form_manual_model_ids">Manual model IDs</string>
     <string name="provider_form_user_agent">User-Agent</string>

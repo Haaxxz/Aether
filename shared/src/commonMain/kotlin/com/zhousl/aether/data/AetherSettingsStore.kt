@@ -84,9 +84,24 @@ class AetherSettingsStore(
         )
         val privacyPolicyAccepted = preferences[PrivacyPolicyAccepted]
             ?: fullSettings.privacyPolicyAccepted
+        // Single provider token: already-installed same-base-URL
+        // duplicates merge into one pooled provider on load and the
+        // merged result is persisted, so no surface sees Inferway x10.
+        val mergedProviders = mergeSameBaseUrlProviderConfigs(
+            parseProviderConfigs(preferences[ProviderConfigs].orEmpty())
+        )
+        val activeProviderConfigId = mergedProviders.providerConfigIdRemap[
+            preferences[ActiveProviderConfigId].orEmpty()
+        ] ?: preferences[ActiveProviderConfigId].orEmpty()
+        if (mergedProviders.providerConfigIdRemap.isNotEmpty()) {
+            dataStore.edit { prefs ->
+                prefs[ProviderConfigs] = serializeProviderConfigs(mergedProviders.configs)
+                prefs[ActiveProviderConfigId] = activeProviderConfigId
+            }
+        }
         return SharedPersistedSettings(
-            providerConfigs = parseProviderConfigs(preferences[ProviderConfigs].orEmpty()),
-            activeProviderConfigId = preferences[ActiveProviderConfigId].orEmpty(),
+            providerConfigs = mergedProviders.configs,
+            activeProviderConfigId = activeProviderConfigId,
             onboardingCompletedVersion = preferences[OnboardingCompletedVersion] ?: 0,
             appSettings = fullSettings.copy(
                 onboardingCompletedVersion = preferences[OnboardingCompletedVersion] ?: 0,

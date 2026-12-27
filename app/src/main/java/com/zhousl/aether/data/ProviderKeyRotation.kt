@@ -11,8 +11,60 @@ import java.util.concurrent.ConcurrentHashMap
  * moves on. Keyed by provider config id + SHA-256 of the key; key values
  * themselves are never stored in logs or diagnostics.
  */
+/** Aggregate health of one pooled provider token, for list/settings UI. */
+data class ProviderKeyPoolHealth(
+    val totalKeys: Int,
+    val availableKeys: Int,
+    val limitedKeys: Int,
+    val deadKeys: Int,
+)
+
+/**
+ * Locally tracked consumption for one pooled key. No provider in Aether
+ * exposes a per-key balance/usage API, so balances are never fabricated:
+ * this counts tokens actually consumed through Aether (API-reported usage
+ * when the response carries it, otherwise the local estimate, tracked
+ * separately). A pooled provider's combined figure is the SUM across its
+ * keys — e.g. Google with 5 account keys is one provider token whose
+ * consumed total is all 5 accounts summed.
+ */
+data class ProviderKeyUsageTotals(
+    val tokensConsumed: Long = 0L,
+    val apiReportedTokens: Long = 0L,
+    val estimatedTokens: Long = 0L,
+    val requests: Long = 0L,
+) {
+    operator fun plus(other: ProviderKeyUsageTotals): ProviderKeyUsageTotals =
+        ProviderKeyUsageTotals(
+            tokensConsumed = tokensConsumed + other.tokensConsumed,
+            apiReportedTokens = apiReportedTokens + other.apiReportedTokens,
+            estimatedTokens = estimatedTokens + other.estimatedTokens,
+            requests = requests + other.requests,
+        )
+}
+
+/** Stable non-secret identity for a pooled key (SHA-256 hex). */
+fun providerKeyUsageId(apiKey: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(apiKey.trim().toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}
+
+/** Combined (summed) local consumption across every key in the pool. */
+fun LlmProviderConfig.pooledUsageTotals(
+    usageByKeyId: Map<String, ProviderKeyUsageTotals>,
+): ProviderKeyUsageTotals = effectiveApiKeys()
+    .fold(ProviderKeyUsageTotals()) { total, key ->
+        total + (usageByKeyId[providerKeyUsageId(key)] ?: ProviderKeyUsageTotals())
+    }
+
 object ProviderKeyCooldowns {
-    private val cooldownUntilMillis = ConcurrentHashMap<String, Long>()
+    private data class CooldownEntry(
+        val untilMillis: Long,
+        val isAuthError: Boolean,
+    )
+
+    private val cooldownUntilMillis = ConcurrentHashMap<String, CooldownEntry>()
 
     private fun cooldownKey(providerConfigId: String, apiKey: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -25,9 +77,13 @@ object ProviderKeyCooldowns {
         apiKey: String,
         durationMillis: Long,
         nowMillis: Long = System.currentTimeMillis(),
+        isAuthError: Boolean = false,
     ) {
         if (providerConfigId.isBlank() || apiKey.isBlank() || durationMillis <= 0L) return
-        cooldownUntilMillis[cooldownKey(providerConfigId, apiKey)] = nowMillis + durationMillis
+        cooldownUntilMillis[cooldownKey(providerConfigId, apiKey)] = CooldownEntry(
+            untilMillis = nowMillis + durationMillis,
+            isAuthError = isAuthError,
+        )
     }
 
     fun isCoolingDown(
@@ -35,20 +91,69 @@ object ProviderKeyCooldowns {
         apiKey: String,
         nowMillis: Long = System.currentTimeMillis(),
     ): Boolean {
-        val until = cooldownUntilMillis[cooldownKey(providerConfigId, apiKey)] ?: return false
-        if (until <= nowMillis) {
-            cooldownUntilMillis.remove(cooldownKey(providerConfigId, apiKey), until)
+        val entry = cooldownUntilMillis[cooldownKey(providerConfigId, apiKey)] ?: return false
+        if (entry.untilMillis <= nowMillis) {
+            cooldownUntilMillis.remove(cooldownKey(providerConfigId, apiKey), entry)
             return false
         }
         return true
+    }
+
+    /**
+     * One aggregate health line for the pooled provider token — counts
+     * only, never per-key rows: available / rate-limited / dead (auth).
+     */
+    fun poolHealth(
+        config: LlmProviderConfig,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): ProviderKeyPoolHealth {
+        val keys = config.effectiveApiKeys()
+        var limited = 0
+        var dead = 0
+        for (key in keys) {
+            val entry = cooldownUntilMillis[cooldownKey(config.id, key)] ?: continue
+            if (entry.untilMillis <= nowMillis) {
+                cooldownUntilMillis.remove(cooldownKey(config.id, key), entry)
+                continue
+            }
+            if (entry.isAuthError) dead += 1 else limited += 1
+        }
+        return ProviderKeyPoolHealth(
+            totalKeys = keys.size,
+            availableKeys = (keys.size - limited - dead).coerceAtLeast(0),
+            limitedKeys = limited,
+            deadKeys = dead,
+        )
     }
 
     /** First key of [config] not in cooldown, or null when the pool is exhausted. */
     fun firstAvailableKey(
         config: LlmProviderConfig,
         nowMillis: Long = System.currentTimeMillis(),
-    ): String? = config.effectiveApiKeys().firstOrNull { key ->
-        !isCoolingDown(config.id, key, nowMillis)
+    ): String? = firstAvailableKey(config.id, config.effectiveApiKeys(), nowMillis)
+
+    /** First pooled key not in cooldown, or null when the pool is exhausted. */
+    fun firstAvailableKey(
+        providerConfigId: String,
+        keys: List<String>,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): String? = keys.firstOrNull { key ->
+        !isCoolingDown(providerConfigId, key, nowMillis)
+    }
+
+    /** Per-key state for the expanded pool detail: available/limited/dead. */
+    fun keyState(
+        config: LlmProviderConfig,
+        apiKey: String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): String {
+        val entry = cooldownUntilMillis[cooldownKey(config.id, apiKey)]
+            ?: return "available"
+        if (entry.untilMillis <= nowMillis) {
+            cooldownUntilMillis.remove(cooldownKey(config.id, apiKey), entry)
+            return "available"
+        }
+        return if (entry.isAuthError) "dead" else "limited"
     }
 
     /** True when every key of an API-key provider is parked (pool exhausted). */

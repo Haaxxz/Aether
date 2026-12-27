@@ -302,6 +302,28 @@ class ChatRepository(
     }
 
 
+    /**
+     * Rewrites session model selections after same-base-URL providers
+     * merge into one pooled token, preserving session order.
+     */
+    suspend fun remapSessionModelKeys(providerConfigIdRemap: Map<String, String>) {
+        if (providerConfigIdRemap.isEmpty()) return
+        migrateLegacyChatStateIfNeeded()
+        database.withTransaction {
+            chatHistoryDao.getSessions().forEach { entity ->
+                val remapped = remapModelOptionKey(
+                    entity.selectedModelKey,
+                    providerConfigIdRemap,
+                )
+                if (remapped != entity.selectedModelKey) {
+                    chatHistoryDao.upsertSession(
+                        entity.copy(selectedModelKey = remapped)
+                    )
+                }
+            }
+        }
+    }
+
     suspend fun upsertSessionSnapshot(
         session: ChatSession,
         sortOrder: Long,

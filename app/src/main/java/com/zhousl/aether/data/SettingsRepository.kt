@@ -267,8 +267,89 @@ class SettingsRepository(
     }
 
     // ── Multi-Provider support ───────────────────────────────────────────────
+    // Pooled keys present as a single provider token everywhere: the flow
+    // merges same-base-URL configs in memory on every emission, so no
+    // surface ever sees Inferway x10, even before the persisted startup
+    // migration below has run.
     val providerConfigs: Flow<List<LlmProviderConfig>> = context.dataStore.data.map { preferences ->
-        parseProviderConfigs(preferences[PROVIDER_CONFIGS].orEmpty())
+        mergeSameBaseUrlProviderConfigs(
+            parseProviderConfigs(preferences[PROVIDER_CONFIGS].orEmpty())
+        ).configs
+    }
+
+    /**
+     * Persisted startup migration for already-installed duplicate configs:
+     * same-base-URL providers collapse into one pooled provider, stored
+     * default/active model keys are remapped to the survivor, and the
+     * remap is returned so callers can rewrite session selections.
+     * Idempotent — a no-op once everything is pooled.
+     */
+    suspend fun mergePooledProviderConfigs(): Map<String, String> {
+        var remap: Map<String, String> = emptyMap()
+        context.dataStore.edit { prefs ->
+            val merged = mergeSameBaseUrlProviderConfigs(
+                parseProviderConfigs(prefs[PROVIDER_CONFIGS].orEmpty())
+            )
+            if (merged.providerConfigIdRemap.isEmpty()) return@edit
+            remap = merged.providerConfigIdRemap
+            prefs[PROVIDER_CONFIGS] = serializeProviderConfigs(merged.configs)
+            prefs[PROVIDER_CONFIG_ID]?.let { currentId ->
+                remap[currentId]?.let { prefs[PROVIDER_CONFIG_ID] = it }
+            }
+            listOf(
+                DEFAULT_CHAT_MODEL_KEY,
+                DEFAULT_TITLE_MODEL_KEY,
+                DEFAULT_SUMMARIZING_MODEL_KEY,
+                DEFAULT_NAMING_MODEL_KEY,
+                DEFAULT_COMPACTING_MODEL_KEY,
+            ).forEach { key ->
+                prefs[key]?.let { modelKey ->
+                    prefs[key] = remapModelOptionKey(modelKey, remap)
+                }
+            }
+            // Keep the legacy single-provider fields pointing at the
+            // surviving pooled token when they referenced a merged config.
+            val survivor = merged.configs.firstOrNull { it.id == prefs[PROVIDER_CONFIG_ID] }
+            if (survivor != null) {
+                prefs[API_KEY] = survivor.effectiveApiKeys().firstOrNull().orEmpty()
+                prefs[BASE_URL] = survivor.baseUrl
+            }
+        }
+        return remap
+    }
+
+    /**
+     * Local per-key consumption ledger, keyed by key hash (never the key
+     * itself). Pooled provider totals are the sum across its keys. This
+     * is locally tracked consumption, not an API-reported balance — no
+     * provider Aether talks to exposes per-key balance.
+     */
+    val providerKeyUsage: Flow<Map<String, ProviderKeyUsageTotals>> =
+        context.dataStore.data.map { preferences ->
+            parseProviderKeyUsage(preferences[PROVIDER_KEY_USAGE_JSON].orEmpty())
+        }
+
+    suspend fun recordProviderKeyUsage(
+        apiKey: String,
+        tokensConsumed: Long,
+        apiReported: Boolean,
+    ) {
+        if (apiKey.isBlank() || tokensConsumed <= 0L) return
+        val keyId = providerKeyUsageId(apiKey)
+        context.dataStore.edit { prefs ->
+            val current = parseProviderKeyUsage(prefs[PROVIDER_KEY_USAGE_JSON].orEmpty())
+                .toMutableMap()
+            val previous = current[keyId] ?: ProviderKeyUsageTotals()
+            current[keyId] = previous.copy(
+                tokensConsumed = previous.tokensConsumed + tokensConsumed,
+                apiReportedTokens = previous.apiReportedTokens +
+                    if (apiReported) tokensConsumed else 0L,
+                estimatedTokens = previous.estimatedTokens +
+                    if (apiReported) 0L else tokensConsumed,
+                requests = previous.requests + 1L,
+            )
+            prefs[PROVIDER_KEY_USAGE_JSON] = serializeProviderKeyUsage(current)
+        }
     }
 
     suspend fun migrateLegacyProvidersToPi() {
@@ -788,6 +869,7 @@ class SettingsRepository(
         val BASIC_FUNCTION_CALLING_COMPATIBILITY_MODE =
             booleanPreferencesKey("basic_function_calling_compatibility_mode")
         val PROVIDER_CONFIGS = stringPreferencesKey("provider_configs")
+        val PROVIDER_KEY_USAGE_JSON = stringPreferencesKey("provider_key_usage_json")
         val ONBOARDING_SEEN_VERSION = intPreferencesKey("onboarding_seen_version")
         val ONBOARDING_COMPLETED_VERSION = intPreferencesKey("onboarding_completed_version")
         val PRIVACY_POLICY_ACCEPTED = booleanPreferencesKey("privacy_policy_accepted")
@@ -1198,3 +1280,37 @@ private fun parseThinkingCatalogCache(raw: String): ThinkingCatalogCache = runCa
     }
     ThinkingCatalogCache(levelsMap, clampsMap, reasoningModels, limitsMap)
 }.getOrDefault(ThinkingCatalogCache())
+
+private fun parseProviderKeyUsage(raw: String): Map<String, ProviderKeyUsageTotals> =
+    runCatching {
+        val root = JSONObject(raw)
+        buildMap {
+            for (keyId in root.keys()) {
+                val item = root.optJSONObject(keyId) ?: continue
+                put(
+                    keyId,
+                    ProviderKeyUsageTotals(
+                        tokensConsumed = item.optLong("tokens"),
+                        apiReportedTokens = item.optLong("apiTokens"),
+                        estimatedTokens = item.optLong("estimatedTokens"),
+                        requests = item.optLong("requests"),
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyMap())
+
+private fun serializeProviderKeyUsage(
+    usage: Map<String, ProviderKeyUsageTotals>,
+): String = JSONObject().apply {
+    usage.forEach { (keyId, totals) ->
+        put(
+            keyId,
+            JSONObject()
+                .put("tokens", totals.tokensConsumed)
+                .put("apiTokens", totals.apiReportedTokens)
+                .put("estimatedTokens", totals.estimatedTokens)
+                .put("requests", totals.requests),
+        )
+    }
+}.toString()

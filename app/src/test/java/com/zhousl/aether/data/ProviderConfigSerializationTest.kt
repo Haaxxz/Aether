@@ -391,6 +391,94 @@ class ProviderConfigSerializationTest {
     }
 
     @Test
+    fun pooledProviderPresentsAsSingleCleanToken() {
+        fun config(id: String, name: String, key: String) = LlmProviderConfig(
+            id = id,
+            providerId = id,
+            name = name,
+            piProviderId = "openai-compatible",
+            apiKey = key,
+            baseUrl = "https://api.inferway.example/v1",
+            modelId = "model-a",
+            manualModelIds = listOf("model-a", "model-b"),
+            enabledModelIds = listOf("model-a", "model-b"),
+        )
+        val merged = mergeSameBaseUrlProviderConfigs(
+            listOf(
+                config("inferway_ai", "inferway.ai", "key-one"),
+                config("inferway2", "inferway2", "key-two"),
+                config("inferway_5", "Inferway 5", "key-three"),
+            )
+        )
+
+        assertEquals(1, merged.configs.size)
+        val pooled = merged.configs.single()
+        assertEquals("Inferway", pooled.name)
+        assertEquals("inferway", pooled.providerId)
+        assertEquals(3, pooled.effectiveApiKeys().size)
+        // Models listed once under the single provider token.
+        val options = merged.configs.availableModelOptions()
+        assertEquals(listOf("model-a", "model-b"), options.map { it.modelId }.sorted())
+        assertTrue(options.all { it.providerName == "Inferway" })
+        assertTrue(options.all { it.apiKeys.size == 3 })
+    }
+
+    @Test
+    fun unmergedSameBaseUrlModelsDedupeWithPooledKeys() {
+        fun config(id: String, name: String, key: String) = LlmProviderConfig(
+            id = id,
+            providerId = id,
+            name = name,
+            piProviderId = "openai-compatible",
+            apiKey = key,
+            baseUrl = "https://api.example.com/v1",
+            modelId = "model-a",
+            manualModelIds = listOf("model-a"),
+            enabledModelIds = listOf("model-a"),
+            // Differing headers keep these unmerged; picker still dedupes.
+            customHeaders = listOf(LlmCustomHeader("X-Account", id)),
+        )
+        val options = listOf(
+            config("google1", "Google 1", "key-one"),
+            config("google2", "Google 2", "key-two"),
+        ).availableModelOptions()
+
+        assertEquals(1, options.size)
+        assertEquals("Google", options.single().providerName)
+        assertEquals(listOf("key-one", "key-two"), options.single().apiKeys)
+    }
+
+    @Test
+    fun pooledUsageSumsAcrossAllKeys() {
+        val config = LlmProviderConfig(
+            providerId = "google",
+            name = "Google",
+            piProviderId = "openai-compatible",
+            apiKey = "key-one",
+            apiKeys = listOf("key-one", "key-two", "key-three", "key-four", "key-five"),
+            baseUrl = "https://api.example.com/v1",
+            modelId = "model",
+        )
+        val usage = mapOf(
+            providerKeyUsageId("key-one") to ProviderKeyUsageTotals(
+                tokensConsumed = 100, apiReportedTokens = 100, requests = 2,
+            ),
+            providerKeyUsageId("key-three") to ProviderKeyUsageTotals(
+                tokensConsumed = 250, estimatedTokens = 250, requests = 1,
+            ),
+            providerKeyUsageId("key-five") to ProviderKeyUsageTotals(
+                tokensConsumed = 50, apiReportedTokens = 50, requests = 1,
+            ),
+        )
+
+        val pooled = config.pooledUsageTotals(usage)
+        assertEquals(400L, pooled.tokensConsumed)
+        assertEquals(150L, pooled.apiReportedTokens)
+        assertEquals(250L, pooled.estimatedTokens)
+        assertEquals(4L, pooled.requests)
+    }
+
+    @Test
     fun providerConfigDropsEnabledManualModelWhenManualModelIdIsRemoved() {
         val config = LlmProviderConfig(
             providerId = "custom",
