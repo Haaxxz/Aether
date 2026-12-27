@@ -219,8 +219,9 @@ fun auxiliaryRequirementRank(
  * provider-key-allowance check:
  * 1. manual override (tried first, unless known-402 in its skip window);
  * 2. sticky winner — last model that succeeded for this item;
- * 3. healthy candidates ranked by requirement fit, then known-free /
- *    previously-succeeded, then pooled keys available;
+ * 3. healthy candidates ranked by requirement fit, then Model
+ *    Providers list order (top to bottom, same as chat scan), then
+ *    known-free / previously-succeeded, then pooled keys available;
  * 4. skipped candidates last (only reached if everything else failed).
  * Providers whose whole key pool is cooling down are excluded from the
  * healthy tier. An imported default pointing at a missing/filtered model
@@ -255,8 +256,12 @@ fun auxiliaryModelCandidates(
     val healthy = options.filter {
         !ModelAllowanceHealth.isSkipped(it, nowMillis) && !poolExhausted(it)
     }
+    val providerOrder = providerConfigs.providerOrderIndex()
     val ranked = healthy.sortedWith(
         compareBy<ProviderModelOption> { auxiliaryRequirementRank(it.modelId, purpose) }
+            // Provider list order is the user's priority: higher provider
+            // wins among equally-fitting candidates.
+            .thenBy { providerOrder[it.providerConfigId] ?: Int.MAX_VALUE }
             .thenBy { if (ModelAllowanceHealth.hasSucceeded(it, purpose)) 0 else 1 }
             .thenBy { if (isKnownFreeAllowanceModel(it)) 0 else 1 }
             .thenBy { if (ModelAllowanceHealth.hasSucceeded(it)) 0 else 1 }

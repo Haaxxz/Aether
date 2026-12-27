@@ -467,6 +467,17 @@ class SettingsRepository(
         }
     }
 
+    /** Reorder Model Providers list; order is scan priority and persists. */
+    suspend fun moveProviderConfig(id: String, direction: Int) {
+        context.dataStore.edit { prefs ->
+            val current = parseProviderConfigs(prefs[PROVIDER_CONFIGS].orEmpty())
+            val updated = current.movedProviderConfig(id, direction)
+            if (updated != current) {
+                prefs[PROVIDER_CONFIGS] = serializeProviderConfigs(updated)
+            }
+        }
+    }
+
     suspend fun removeProviderConfig(id: String) {
         context.dataStore.edit { prefs ->
             val current = parseProviderConfigs(prefs[PROVIDER_CONFIGS].orEmpty())

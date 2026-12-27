@@ -496,6 +496,7 @@ fun SettingsScreen(
     onUpdateThemeMode: (AppThemeMode) -> Unit,
     onUpsertProviderConfig: (LlmProviderConfig) -> Unit,
     onRemoveProviderConfig: (String) -> Unit,
+    onMoveProviderConfig: (String, Int) -> Unit = { _, _ -> },
     onSetProviderEnabled: (String, Boolean) -> Unit,
     onFetchModels: (LlmProviderConfig, (List<String>) -> Unit) -> Unit,
     onStartProviderLogin: (String, String, ProviderAuthMethod, String) -> Unit,
@@ -802,6 +803,7 @@ fun SettingsScreen(
                     currentPage = SettingsPage.EditProvider.name
                 },
                 onRemove = onRemoveProviderConfig,
+                onMoveProvider = onMoveProviderConfig,
                 onAddNew = { currentPage = SettingsPage.AddProvider.name },
                 onBack = { currentPage = SettingsPage.Hub.name },
             )
@@ -828,13 +830,11 @@ fun SettingsScreen(
                 selectedKey = defaultChatModelKeyValue,
                 options = enabledModelOptions,
                 purpose = AutomaticModelPurpose.Chat,
-                automaticLabel = enabledModelOptions.findModelOption(
-                    enabledModelOptions.resolveAutomaticModelKey(AutomaticModelPurpose.Chat)
-                )?.fullLabel?.let { stringResource(R.string.settings_automatic_model_with_name, it) }
-                    ?: stringResource(R.string.settings_automatic_model),
-                automaticSubtitle = stringResource(R.string.settings_prioritize_sota_models),
+                automaticLabel = stringResource(R.string.settings_automatic_scan_model),
+                automaticSubtitle = stringResource(R.string.settings_automatic_scan_subtitle),
                 onSelected = {
-                    defaultChatModelKeyValue = it
+                    // Default Chat is Automatic (scan) only.
+                    defaultChatModelKeyValue = ""
                     onSaveDefaultModelKeys(
                         defaultChatModelKeyValue,
                         defaultTitleModelKeyValue,

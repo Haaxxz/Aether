@@ -124,6 +124,7 @@ import com.zhousl.aether.data.AppSettings
 import com.zhousl.aether.data.ProviderModelOption
 import com.zhousl.aether.data.PiExtensionUiRequest
 import com.zhousl.aether.data.availableModelOptions
+import com.zhousl.aether.data.scanOrderedModelOptions
 import com.zhousl.aether.data.isOnboardingComplete
 import com.zhousl.aether.data.LocalRuntimeId
 import com.zhousl.aether.platform.LocalReduceMotion
@@ -614,8 +615,10 @@ private fun AetherAppContent(
     val chromeAvailable = uiState.alpineSetupState.isReady &&
         uiState.settings.alpinePackageProfiles["chrome"]?.installed == true
     val chromeSelected = activeSession?.chromeEnabled ?: uiState.draftChromeEnabled
+    // Scan order = Model Providers list order, top to bottom; the
+    // header/picker head is the scan-start model for a new chat.
     val conversationModelOptions = remember(uiState.providerConfigs) {
-        uiState.providerConfigs.availableModelOptions()
+        uiState.providerConfigs.scanOrderedModelOptions()
     }
     val selectedConversationModelKey = remember(
         activeSession?.selectedModelKey,
@@ -1230,6 +1233,7 @@ private fun AetherAppContent(
                     onUpdateThemeMode = viewModel::updateAppThemeMode,
                     onUpsertProviderConfig = viewModel::upsertProviderConfig,
                     onRemoveProviderConfig = viewModel::removeProviderConfig,
+                    onMoveProviderConfig = viewModel::moveProviderConfig,
                     onSetProviderEnabled = viewModel::setProviderEnabled,
                     onFetchModels = viewModel::fetchModels,
                     onStartProviderLogin = viewModel::startProviderLogin,

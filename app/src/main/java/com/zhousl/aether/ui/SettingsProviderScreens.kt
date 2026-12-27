@@ -76,6 +76,8 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Folder
@@ -453,6 +455,7 @@ internal fun ProvidersListPage(
     onOpenDefaultModels: () -> Unit,
     onEdit: (String) -> Unit,
     onRemove: (String) -> Unit,
+    onMoveProvider: (String, Int) -> Unit = { _, _ -> },
     onAddNew: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -525,7 +528,13 @@ internal fun ProvidersListPage(
                 }
             }
         } else {
-            providerConfigs.forEach { config ->
+            Text(
+                stringResource(R.string.settings_providers_scan_order_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = AetherOnSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            providerConfigs.forEachIndexed { index, config ->
                 ProviderCard(
                     config = config,
                     providerKeyUsage = providerKeyUsage,
@@ -533,6 +542,16 @@ internal fun ProvidersListPage(
                     onEnabledChange = { enabled -> onSetProviderEnabled(config.id, enabled) },
                     onEdit = { onEdit(config.id) },
                     onRemove = { onRemove(config.id) },
+                    onMoveUp = if (index > 0) {
+                        { onMoveProvider(config.id, -1) }
+                    } else {
+                        null
+                    },
+                    onMoveDown = if (index < providerConfigs.lastIndex) {
+                        { onMoveProvider(config.id, 1) }
+                    } else {
+                        null
+                    },
                 )
                 Spacer(Modifier.height(12.dp))
             }
@@ -566,9 +585,7 @@ internal fun DefaultModelsPage(
     onOpenDefaultCompactingModel: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val automaticChatLabel = modelOptions.findModelOption(
-        modelOptions.resolveAutomaticModelKey(AutomaticModelPurpose.Chat)
-    )?.fullLabel
+    // Default Chat is Automatic (scan): no fixed model to pick here.
     // Background items auto-select by requirement + provider-key
     // allowance; subtitle shows the currently resolved model and why.
     // A stored default pointing at a missing/filtered model auto-repairs
@@ -600,13 +617,9 @@ internal fun DefaultModelsPage(
             SettingsNavRow(
                 icon = Icons.Rounded.AutoAwesome,
                 title = stringResource(R.string.settings_default_chat_model),
-                subtitle = if (defaultChatModelKey.isBlank()) {
-                    automaticChatLabel?.let { stringResource(R.string.settings_automatic_model_with_name, it) }
-                        ?: stringResource(R.string.settings_automatic_model)
-                } else {
-                    modelOptions.findModelOption(defaultChatModelKey)?.fullLabel.orEmpty()
-                },
-                onClick = onOpenDefaultChatModel,
+                subtitle = stringResource(R.string.settings_automatic_scan_subtitle),
+                showChevron = false,
+                onClick = {},
             )
             CardDivider()
             SettingsNavRow(
@@ -648,6 +661,8 @@ internal fun ProviderCard(
     onEnabledChange: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
 ) {
     val availableModels = config.availableModels()
     val enabledModels = config.enabledModels()
@@ -782,6 +797,40 @@ internal fun ProviderCard(
                     color = AetherOnSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Scan-order controls: move this provider up/down the list.
+        Column {
+            IconButton(
+                onClick = { onMoveUp?.invoke() },
+                enabled = onMoveUp != null,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = stringResource(R.string.settings_provider_move_up),
+                    tint = if (onMoveUp != null) {
+                        AetherOnSurfaceVariant
+                    } else {
+                        AetherOnSurfaceVariant.copy(alpha = 0.3f)
+                    },
+                )
+            }
+            IconButton(
+                onClick = { onMoveDown?.invoke() },
+                enabled = onMoveDown != null,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = stringResource(R.string.settings_provider_move_down),
+                    tint = if (onMoveDown != null) {
+                        AetherOnSurfaceVariant
+                    } else {
+                        AetherOnSurfaceVariant.copy(alpha = 0.3f)
+                    },
                 )
             }
         }

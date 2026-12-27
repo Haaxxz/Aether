@@ -381,7 +381,12 @@
     <string name="settings_default_models">Default Models</string>
     <string name="settings_default_models_subtitle">Choose dedicated defaults for chat, titles, naming, and compaction.</string>
     <string name="settings_default_chat_model">Default Chat Model</string>
-    <string name="settings_default_chat_model_subtitle">Used for new chats and when a conversation has not selected a model yet.</string>
+    <string name="settings_default_chat_model_subtitle">New chats scan providers in list order, top to bottom, until a model replies.</string>
+    <string name="settings_automatic_scan_model">Automatic (scan)</string>
+    <string name="settings_automatic_scan_subtitle">Automatic (scan) · provider list order, top to bottom</string>
+    <string name="settings_providers_scan_order_hint">Scan order is this list, top to bottom. Use the arrows on a provider to move it up or down.</string>
+    <string name="settings_provider_move_up">Move provider up</string>
+    <string name="settings_provider_move_down">Move provider down</string>
     <string name="settings_default_title_model">Default Title Model</string>
     <string name="settings_default_title_model_subtitle">Used when Aether automatically generates conversation titles.</string>
     <string name="settings_default_summarizing_model">Default Summarizing Model</string>

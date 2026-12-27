@@ -189,10 +189,8 @@ class ModelSelectionResolverTest {
         val updated = AppSettings().withExplicitDefaultChatModel(config)
 
         assertEquals("user-selected-model", updated.modelId)
-        assertEquals(
-            buildModelOptionKey(config.id, "user-selected-model"),
-            updated.defaultChatModelKey,
-        )
+        // Default Chat stays Automatic (scan), never a fixed default.
+        assertEquals("", updated.defaultChatModelKey)
     }
 
     @Test
@@ -385,6 +383,71 @@ class ModelSelectionResolverTest {
             option.key,
             ModelAllowanceHealth.stickyWinnerKey(AutomaticModelPurpose.Compacting),
         )
+        ModelAllowanceHealth.clear()
+    }
+
+    @Test
+    fun scanOrderIsProviderListOrderTopToBottom() {
+        ModelAllowanceHealth.clear()
+        val lower = providerConfig(
+            id = "lower", providerId = "lower",
+            baseUrl = "https://lower.example/v1", modelId = "claude-fable-5",
+        ).copy(
+            cachedModels = listOf("claude-fable-5", "gpt-5.6-sol"),
+            enabledModelIds = listOf("claude-fable-5", "gpt-5.6-sol"),
+        )
+        val upper = providerConfig(
+            id = "upper", providerId = "upper",
+            baseUrl = "https://upper.example/v1", modelId = "small-model",
+        ).copy(
+            cachedModels = listOf("small-model", "other-model"),
+            enabledModelIds = listOf("small-model", "other-model"),
+        )
+        // Upper provider first: all its models before lower provider's,
+        // even though lower holds higher-priority model names.
+        val candidates = autoFallbackCandidates(
+            providerConfigs = listOf(upper, lower),
+            currentSettings = AppSettings(),
+            triedModelKeys = emptySet(),
+            failedProviderConfigIds = emptySet(),
+        )
+        assertEquals(
+            listOf("upper", "upper", "lower", "lower"),
+            candidates.map { it.providerConfigId },
+        )
+        // Reordering the list reorders the scan.
+        val moved = listOf(upper, lower).movedProviderConfig("lower", -1)
+        assertEquals(listOf("lower", "upper"), moved.map { it.id })
+        assertEquals(
+            "lower",
+            autoFallbackCandidates(
+                moved, AppSettings(), emptySet(), emptySet(),
+            ).first().providerConfigId,
+        )
+        // Out-of-range move is a no-op.
+        assertEquals(moved, moved.movedProviderConfig("lower", -1))
+        ModelAllowanceHealth.clear()
+    }
+
+    @Test
+    fun defaultChatIsAutomaticScanIgnoringStoredDefault() {
+        ModelAllowanceHealth.clear()
+        val top = providerConfig(
+            id = "top", providerId = "top",
+            baseUrl = "https://top.example/v1", modelId = "top-model",
+        )
+        val stored = providerConfig(
+            id = "stored", providerId = "stored",
+            baseUrl = "https://stored.example/v1", modelId = "kimi-k3",
+        )
+        val resolved = resolveDefaultChatModelKey(
+            settings = AppSettings(
+                defaultChatModelKey =
+                    buildModelOptionKey(stored.id, stored.modelId),
+            ),
+            providerConfigs = listOf(top, stored),
+        )
+        assertEquals(buildModelOptionKey(top.id, top.modelId), resolved)
         ModelAllowanceHealth.clear()
     }
 

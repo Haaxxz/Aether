@@ -929,6 +929,28 @@ data class MergedProviderConfigs(
 )
 
 /**
+ * Move a provider one step in the Model Providers list ([direction]
+ * -1 = up/towards top, +1 = down). List order is scan priority, top
+ * to bottom, and persists as providerConfigs order across restart and
+ * import/export. Pooled/merged providers are single configs, so they
+ * keep their position like any other row. Out-of-range moves and
+ * unknown ids return the list unchanged.
+ */
+fun List<LlmProviderConfig>.movedProviderConfig(
+    id: String,
+    direction: Int,
+): List<LlmProviderConfig> {
+    val index = indexOfFirst { it.id == id }
+    if (index < 0 || direction == 0) return this
+    val target = index + if (direction < 0) -1 else 1
+    if (target !in indices) return this
+    return toMutableList().apply {
+        val moved = removeAt(index)
+        add(target, moved)
+    }
+}
+
+/**
  * Same-base-URL siblings of [config]: other API-key configs for the same
  * Pi provider and base URL (case/trailing-slash insensitive). These are
  * one pooled provider token even when differing headers kept them from

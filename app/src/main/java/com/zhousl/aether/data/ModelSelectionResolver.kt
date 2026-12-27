@@ -20,16 +20,39 @@ fun resolveStoredOrAutomaticModelKey(
         }
     }
 
+/**
+ * Default Chat Model is Automatic (scan): there is no fixed default
+ * heading the queue. A new chat scans fresh in Model Providers list
+ * order (top to bottom); this resolves to that scan's head candidate
+ * for callers that need a concrete model (header, fallbacks). Any
+ * stored [AppSettings.defaultChatModelKey] from older versions/imports
+ * is ignored. A manual pick inside a chat is separate: it is the
+ * session's selectedModelKey, tried first and sticky.
+ */
 fun resolveDefaultChatModelKey(
     settings: AppSettings,
     providerConfigs: List<LlmProviderConfig>,
-): String {
-    val options = providerConfigs.availableModelOptions()
-    return resolveStoredOrAutomaticModelKey(
-        modelKey = settings.defaultChatModelKey,
-        options = options,
-        purpose = AutomaticModelPurpose.Chat,
-    )
+): String = autoFallbackCandidates(
+    providerConfigs = providerConfigs,
+    currentSettings = settings.copy(providerConfigId = ""),
+    triedModelKeys = emptySet(),
+    failedProviderConfigIds = emptySet(),
+).firstOrNull()?.key.orEmpty()
+
+/** Provider list position (Settings → Model Providers, top = 0). */
+fun List<LlmProviderConfig>.providerOrderIndex(): Map<String, Int> =
+    mapIndexed { index, config -> config.id to index }.toMap()
+
+/**
+ * Scan order: providers in Model Providers list order, top to bottom —
+ * every candidate from a higher provider before any from a lower one.
+ * Within a provider, the existing model ranking from
+ * [availableModelOptions] is kept (stable sort).
+ */
+fun List<LlmProviderConfig>.scanOrderedModelOptions(): List<ProviderModelOption> {
+    val order = providerOrderIndex()
+    return availableModelOptions()
+        .sortedBy { order[it.providerConfigId] ?: Int.MAX_VALUE }
 }
 
 fun resolveDefaultTitleModelKey(
@@ -111,7 +134,9 @@ fun AppSettings.withExplicitDefaultChatModel(
         .availableModelOptions()
         .firstOrNull { it.modelId == selectedModelId }
         ?: return this
-    return withModelOption(selectedOption).copy(defaultChatModelKey = selectedOption.key)
+    // Onboarding pick becomes the current model only; Default Chat
+    // stays Automatic (scan), never a fixed default.
+    return withModelOption(selectedOption).copy(defaultChatModelKey = "")
 }
 
 fun resolveModelSettings(
@@ -130,13 +155,15 @@ fun resolveModelSettings(
 }
 
 /**
- * Auto-fallback candidates after a model error: ALL enabled providers'
- * enabled models, minus models already tried this turn and providers that
+ * Auto-fallback / scan candidates: ALL enabled providers' enabled
+ * models, minus models already tried this turn and providers that
  * already errored this turn (a dead provider's models share its key/lane,
- * so they are skipped entirely). Order is not strict, but candidates are
- * interleaved round-robin across providers — one model per provider per
- * round, other providers before the current one — so a single dead lane
- * never burns consecutive attempts and a working lane is reached early.
+ * so they are skipped entirely). Order is the Model Providers list
+ * order, top to bottom: every candidate from a higher provider is
+ * tried before any from a lower one; within a provider, the existing
+ * model ranking applies. The user reorders that list with the move
+ * controls on each provider row. Known-402 candidates keep their
+ * provider position only in the tail, after healthy candidates.
  * The caller keeps consuming this list until a call succeeds or it is
  * exhausted; there is no small attempt cap. Providers whose entire API-key
  * pool is in cooldown are excluded the same way as failed providers.
@@ -148,7 +175,7 @@ fun autoFallbackCandidates(
     failedProviderConfigIds: Set<String>,
 ): List<ProviderModelOption> {
     val configsById = providerConfigs.associateBy { it.id }
-    val options = providerConfigs.availableModelOptions()
+    val options = providerConfigs.scanOrderedModelOptions()
         .filter { it.key !in triedModelKeys }
         .filter { it.providerConfigId !in failedProviderConfigIds }
         // Multi-key providers whose whole key pool is in cooldown (auth /
@@ -158,34 +185,15 @@ fun autoFallbackCandidates(
             val config = configsById[option.providerConfigId]
             config == null || !ProviderKeyCooldowns.allKeysCoolingDown(config)
         }
-        // Known-402 (paid, no balance) never heads the scan queue again
-        // during its skip window; it stays reachable at the tail only
-        // when nothing else exists.
-        .let { candidates ->
-            val healthy = candidates.filterNot {
-                ModelAllowanceHealth.isSkipped(it) &&
-                    ModelAllowanceHealth.failureOf(it) ==
-                    ModelAllowanceFailure.PaymentRequired
-            }
-            healthy.ifEmpty { candidates }
-        }
-    val byProvider = options.groupBy { it.providerConfigId }
-    // Prefer providers with remaining quota (real API value where known,
-    // labelled estimate elsewhere); exhausted pools go last but stay
-    // reachable. Current provider still yields to others first.
-    val providerOrder = byProvider.keys.sortedWith(
-        compareBy<String> { if (it == currentSettings.providerConfigId) 1 else 0 }
-            .thenByDescending { configId ->
-                configsById[configId]?.let { ProviderQuotaCache.selectionScore(it) }
-                    ?: 0.5
-            },
-    )
-    val queues = providerOrder.map { ArrayDeque(byProvider.getValue(it)) }
-    val interleaved = mutableListOf<ProviderModelOption>()
-    while (queues.any { it.isNotEmpty() }) {
-        for (queue in queues) {
-            if (queue.isNotEmpty()) interleaved += queue.removeFirst()
-        }
+    // Strict Model Providers list order (scanOrderedModelOptions already
+    // sorted; filters preserve it). Known-402 (paid, no balance) never
+    // heads the scan queue during its skip window: those candidates move
+    // to the tail, still in provider order, reachable only after every
+    // healthy candidate.
+    val (known402, healthy) = options.partition {
+        ModelAllowanceHealth.isSkipped(it) &&
+            ModelAllowanceHealth.failureOf(it) ==
+            ModelAllowanceFailure.PaymentRequired
     }
-    return interleaved
+    return healthy + known402
 }

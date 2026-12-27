@@ -50,6 +50,7 @@ import com.zhousl.aether.data.PersistedChatState
 import com.zhousl.aether.data.PersistedChatWriteIntent
 import com.zhousl.aether.data.withModelOption
 import com.zhousl.aether.data.availableModelOptions
+import com.zhousl.aether.data.movedProviderConfig
 import com.zhousl.aether.data.McpServerConfig
 import com.zhousl.aether.data.normalizeLlmInactivityReconnectTimeoutSeconds
 import com.zhousl.aether.data.normalizeLlmUserAgent
@@ -2393,10 +2394,11 @@ class AetherViewModel(
         naming: String,
         compacting: String,
     ) {
+        // Default Chat is Automatic (scan); never persist a fixed one.
         _uiState.update { current ->
             current.copy(
                 settings = current.settings.copy(
-                    defaultChatModelKey = chat,
+                    defaultChatModelKey = "",
                     defaultTitleModelKey = title,
                     defaultSummarizingModelKey = summarizing,
                     defaultNamingModelKey = naming,
@@ -2405,7 +2407,7 @@ class AetherViewModel(
             )
         }
         viewModelScope.launch {
-            settingsRepository.updateDefaultModelKeys(chat, title, summarizing, naming, compacting)
+            settingsRepository.updateDefaultModelKeys("", title, summarizing, naming, compacting)
         }
     }
 
@@ -2540,6 +2542,20 @@ class AetherViewModel(
             settingsRepository.removeProviderConfig(id)
             runCatchingPreservingCancellation { runtime.piKernelBridge.clearProviderCredential(id) }
             captureAnalyticsEvent(event = "provider removed")
+        }
+    }
+
+    fun moveProviderConfig(id: String, direction: Int) {
+        // Optimistic reorder so the row moves immediately; repository
+        // flow then confirms the persisted order.
+        _uiState.update { current ->
+            current.copy(
+                providerConfigs = current.providerConfigs
+                    .movedProviderConfig(id, direction),
+            )
+        }
+        viewModelScope.launch {
+            settingsRepository.moveProviderConfig(id, direction)
         }
     }
 
