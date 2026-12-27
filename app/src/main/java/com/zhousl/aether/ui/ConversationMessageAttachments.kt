@@ -451,6 +451,7 @@ fun ModelScanStatusCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (isScanning) {
+                AetherOrbitIndicator()
                 ShimmerStatusText(
                     text = text,
                     modifier = Modifier.weight(1f),

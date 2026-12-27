@@ -223,10 +223,16 @@ internal fun ConversationEmptyState(
 
 @Composable
 internal fun ConversationThinkingIndicator() {
-    ShimmerStatusText(
-        text = stringResource(R.string.chat_thinking),
+    Row(
         modifier = Modifier.padding(top = 6.dp),
-    )
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AetherOrbitIndicator()
+        ShimmerStatusText(
+            text = stringResource(R.string.chat_thinking),
+        )
+    }
 }
 
 @Composable
@@ -338,6 +344,7 @@ internal fun PendingAssistantTimeline(
                 stateKey = pendingToolInvocationStateKey,
                 autoExpand = true,
             )
+            AetherOrbitIndicator(modifier = Modifier.padding(top = 8.dp))
         }
         return
     }
@@ -437,6 +444,10 @@ internal fun PendingAssistantTimeline(
                 onDetachAgentModePreviewSurface = onDetachAgentModePreviewSurface,
             )
         }
+        // Signature orbit at the bottom of the current last line while
+        // the turn is still working; the pending timeline only exists
+        // during a live turn, so it disappears when the turn completes.
+        AetherOrbitIndicator(modifier = Modifier.padding(top = 8.dp))
     }
 }
 

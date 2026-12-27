@@ -1409,6 +1409,10 @@ internal fun SharedConversationMessage(
                     )
                 } else if (shouldShowSharedThinkingFallback(message)) {
                     SharedThinkingIndicator()
+                } else if (message.isStreaming) {
+                    // Signature orbit at the bottom of the current last
+                    // line while streaming/executing; gone when done.
+                    AetherOrbitIndicator(modifier = Modifier.padding(top = 2.dp))
                 }
                 if (
                     !message.isStreaming &&
@@ -3091,10 +3095,16 @@ internal fun SharedSyntaxHighlightedCodeBlock(
 
 @Composable
 private fun SharedThinkingIndicator() {
-    SharedReasoningShimmerText(
-        text = stringResource(Res.string.chat_thinking),
+    Row(
         modifier = Modifier.padding(top = 6.dp),
-    )
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AetherOrbitIndicator()
+        SharedReasoningShimmerText(
+            text = stringResource(Res.string.chat_thinking),
+        )
+    }
 }
 
 @Composable
