@@ -995,6 +995,7 @@ internal fun ModelSelectionListRow(
 @Composable
 internal fun ProviderEditPage(
     existingConfig: LlmProviderConfig?,
+    siblingConfigs: List<LlmProviderConfig> = emptyList(),
     existingProviderIds: Set<String>,
     isFetchingModels: Boolean,
     onSave: (LlmProviderConfig) -> Unit,
@@ -1007,7 +1008,7 @@ internal fun ProviderEditPage(
     onBack: () -> Unit,
 ) {
     val isNew = existingConfig == null
-    val formState = rememberProviderFormState(existingConfig)
+    val formState = rememberProviderFormState(existingConfig, siblingConfigs)
 
     if (isNew) {
         SubPageScaffold(

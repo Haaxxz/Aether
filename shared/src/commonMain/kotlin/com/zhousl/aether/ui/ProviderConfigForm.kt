@@ -98,6 +98,7 @@ import com.zhousl.aether.data.ProviderAuthMethod
 import com.zhousl.aether.data.defaultAuthMethod
 import com.zhousl.aether.data.effectiveApiKeys
 import com.zhousl.aether.data.isValidProviderId
+import com.zhousl.aether.data.mergedForProviderEdit
 import com.zhousl.aether.data.parseProviderApiKeys
 import com.zhousl.aether.data.normalizeLlmUserAgent
 import com.zhousl.aether.data.sanitizeProviderId
@@ -409,7 +410,14 @@ class ProviderFormState constructor(
     )
 
     companion object {
-        fun fromConfig(existingConfig: LlmProviderConfig?): ProviderFormState {
+        fun fromConfig(
+            existingConfig: LlmProviderConfig?,
+            siblingConfigs: List<LlmProviderConfig> = emptyList(),
+        ): ProviderFormState {
+            // Pooled provider: fold same-base-URL siblings in so the edit
+            // screen shows each model once, merged across every pooled
+            // key, instead of repeated rows per duplicate config.
+            val existingConfig = existingConfig?.mergedForProviderEdit(siblingConfigs)
             val initialDefinition = PiProviderCatalog.resolve(existingConfig?.piProviderId ?: "openai")
             val initialModelId = existingConfig?.modelId.orEmpty()
             val initialManualModels = existingConfig?.manualModelIds
@@ -443,7 +451,7 @@ class ProviderFormState constructor(
                 customHeaders = existingConfig?.customHeaders.orEmpty(),
                 serviceTier = existingConfig?.serviceTier.orEmpty(),
                 compatibilityMode = existingConfig?.compatibilityMode ?: false,
-                cachedModels = existingConfig?.cachedModels.orEmpty(),
+                cachedModels = normalizeModelIds(existingConfig?.cachedModels.orEmpty()),
                 enabledModelIds = initialEnabledModels,
             )
         }
@@ -453,11 +461,12 @@ class ProviderFormState constructor(
 @Composable
 fun rememberProviderFormState(
     existingConfig: LlmProviderConfig?,
+    siblingConfigs: List<LlmProviderConfig> = emptyList(),
 ): ProviderFormState = key(existingConfig?.id) {
     rememberSaveable(
         saver = providerFormStateSaver(existingConfig),
     ) {
-        ProviderFormState.fromConfig(existingConfig)
+        ProviderFormState.fromConfig(existingConfig, siblingConfigs)
     }
 }
 
@@ -2088,6 +2097,12 @@ private fun ProviderModelListField(
     onSetAllModelsEnabled: (Boolean) -> Unit,
     onFetchModels: () -> Unit,
 ) {
+    // Merged view: each model once, however many pooled keys/configs
+    // contributed it. Counts reflect the deduped total.
+    val models = remember(models) { normalizeModelIds(models) }
+    val enabledModelIds = remember(enabledModelIds, models) {
+        normalizeModelIds(enabledModelIds).filter(models::contains)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()

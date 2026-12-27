@@ -190,6 +190,7 @@ import com.zhousl.aether.data.TermuxEnvironmentVariable
 import com.zhousl.aether.data.formatScheduledTaskTime
 import com.zhousl.aether.data.summary
 import com.zhousl.aether.data.availableModelOptions
+import com.zhousl.aether.data.pooledSiblingsOf
 import com.zhousl.aether.data.availableModels
 import com.zhousl.aether.data.enabledModels
 import com.zhousl.aether.data.ProviderAuthMethod
@@ -973,15 +974,27 @@ fun SettingsScreen(
 
             SettingsPage.EditProvider -> {
                 val configToEdit = providerConfigs.firstOrNull { it.id == editingProviderId }
+                // Pooled provider: same-base-URL siblings fold into the
+                // edit screen so models show merged once, not repeated
+                // per duplicate config. Saving persists the deduped
+                // survivor and removes the folded siblings.
+                val siblingConfigs = configToEdit
+                    ?.let { providerConfigs.pooledSiblingsOf(it) }
+                    .orEmpty()
                 ProviderEditPage(
                     existingConfig = configToEdit,
+                    siblingConfigs = siblingConfigs,
                     existingProviderIds = providerConfigs.map { it.providerId }.toSet(),
                     isFetchingModels = isFetchingModels,
                     onSave = { config ->
                         onUpsertProviderConfig(config)
+                        siblingConfigs.forEach { onRemoveProviderConfig(it.id) }
                         currentPage = SettingsPage.Providers.name
                     },
-                    onModelEnabledChange = onUpsertProviderConfig,
+                    onModelEnabledChange = { config ->
+                        onUpsertProviderConfig(config)
+                        siblingConfigs.forEach { onRemoveProviderConfig(it.id) }
+                    },
                     onFetchModels = onFetchModels,
                     authState = providerAuthState,
                     onStartProviderLogin = onStartProviderLogin,

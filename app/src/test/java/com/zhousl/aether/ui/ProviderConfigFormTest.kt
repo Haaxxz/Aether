@@ -173,6 +173,52 @@ class ProviderConfigFormTest {
     }
 
     @Test
+    fun editFormMergesSiblingModelsOnceAcrossPooledKeys() {
+        val primary = LlmProviderConfig(
+            id = "primary",
+            providerId = "inferway",
+            name = "Inferway",
+            piProviderId = "openai-compatible",
+            apiKey = "key-1",
+            apiKeys = listOf("key-1"),
+            baseUrl = "https://api.example.com/v1",
+            modelId = "model-a",
+            manualModelIds = listOf("model-a", "model-b", "model-a"),
+            cachedModels = listOf("model-b", "model-c"),
+            enabledModelIds = listOf("model-a"),
+        )
+        val sibling = primary.copy(
+            id = "sibling",
+            providerId = "inferway_2",
+            name = "Inferway 2",
+            apiKey = "key-2",
+            apiKeys = listOf("key-2"),
+            manualModelIds = listOf("model-b", "model-d"),
+            cachedModels = listOf("model-a", "model-c", "model-e"),
+            // model-b enabled only here; model-c hidden in both.
+            enabledModelIds = listOf("model-b"),
+        )
+
+        val state = ProviderFormState.fromConfig(primary, listOf(sibling))
+
+        assertEquals(
+            listOf("model-a", "model-b", "model-c", "model-d", "model-e"),
+            state.allModels.sorted(),
+        )
+        assertEquals(state.allModels.size, state.allModels.distinct().size)
+        assertEquals(setOf("model-a", "model-b"), state.enabledModelIds.toSet())
+
+        val saved = state.buildConfig()
+        assertEquals(listOf("key-1", "key-2"), saved.apiKeys)
+        assertEquals(saved.manualModelIds.size, saved.manualModelIds.distinct().size)
+        assertEquals(saved.cachedModels.size, saved.cachedModels.distinct().size)
+        assertEquals(
+            setOf("model-a", "model-b", "model-c", "model-d", "model-e"),
+            saved.availableModels().toSet(),
+        )
+    }
+
+    @Test
     fun buildConfigKeepsModelEnabledChanges() {
         val state = ProviderFormState.fromConfig(
             LlmProviderConfig(

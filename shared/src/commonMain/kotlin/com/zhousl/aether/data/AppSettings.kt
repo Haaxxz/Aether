@@ -919,6 +919,59 @@ data class MergedProviderConfigs(
 )
 
 /**
+ * Same-base-URL siblings of [config]: other API-key configs for the same
+ * Pi provider and base URL (case/trailing-slash insensitive). These are
+ * one pooled provider token even when differing headers kept them from
+ * auto-merging, so the provider edit screen presents their models merged.
+ */
+fun List<LlmProviderConfig>.pooledSiblingsOf(
+    config: LlmProviderConfig,
+): List<LlmProviderConfig> {
+    if (config.authMethod != ProviderAuthMethod.ApiKey) return emptyList()
+    val baseUrl = config.baseUrl.trim().trimEnd('/').lowercase()
+    if (baseUrl.isBlank()) return emptyList()
+    return filter { other ->
+        other.id != config.id &&
+            other.authMethod == ProviderAuthMethod.ApiKey &&
+            other.piProviderId.trim() == config.piProviderId.trim() &&
+            other.baseUrl.trim().trimEnd('/').lowercase() == baseUrl
+    }
+}
+
+/**
+ * This config with every pooled sibling folded in for the provider edit
+ * screen: keys pooled, cached/manual models unioned and deduped so each
+ * model shows once, enabled if enabled in any source (a model hidden in
+ * every source stays hidden). Saving the result persists the deduped
+ * list; callers remove the folded siblings.
+ */
+fun LlmProviderConfig.mergedForProviderEdit(
+    siblings: List<LlmProviderConfig>,
+): LlmProviderConfig {
+    if (siblings.isEmpty()) return this
+    val members = listOf(this) + siblings
+    val keys = members.flatMap { it.effectiveApiKeys() }.distinct()
+    val cachedModels = normalizeStringList(members.flatMap { it.cachedModels })
+    val manualModelIds = normalizeStringList(members.flatMap { it.manualModelIds })
+    val enabledModelIds = normalizeStringList(members.flatMap { it.enabledModelIds })
+        .filter { it in cachedModels || it in manualModelIds }
+    return copy(
+        name = pooledProviderDisplayName(members.map { it.name }).ifBlank { name },
+        apiKey = keys.firstOrNull().orEmpty(),
+        apiKeys = keys,
+        modelId = modelId.takeIf(String::isNotBlank)
+            ?: enabledModelIds.firstOrNull()
+            ?: manualModelIds.firstOrNull()
+            ?: cachedModels.firstOrNull().orEmpty(),
+        manualModelIds = manualModelIds,
+        cachedModels = cachedModels,
+        enabledModelIds = enabledModelIds,
+        createdAtMillis = members.minOf { it.createdAtMillis },
+        updatedAtMillis = members.maxOf { it.updatedAtMillis },
+    )
+}
+
+/**
  * Import-time consolidation: configs that differ only by API key and model
  * lists — same Pi provider, same base URL, same auth/headers/flags — merge
  * into one provider holding every key, like a router's key pool. Anything
@@ -937,7 +990,7 @@ fun mergeSameBaseUrlProviderConfigs(
         if (config.piProviderId.isBlank()) return null
         return listOf(
             config.piProviderId.trim(),
-            config.baseUrl.trim().trimEnd('/'),
+            config.baseUrl.trim().trimEnd('/').lowercase(),
             config.userAgent.trim(),
             config.serviceTier.trim(),
             config.compatibilityMode.toString(),
