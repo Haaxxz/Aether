@@ -1412,7 +1412,11 @@ internal fun SharedConversationMessage(
                 } else if (message.isStreaming) {
                     // Signature orbit at the bottom of the current last
                     // line while streaming/executing; gone when done.
-                    AetherOrbitIndicator(modifier = Modifier.padding(top = 2.dp))
+                    // State comes from real activity, not the timer.
+                    AetherOrbitIndicator(
+                        modifier = Modifier.padding(top = 2.dp),
+                        state = rememberSharedAetherWorkState(message),
+                    )
                 }
                 if (
                     !message.isStreaming &&
@@ -3090,6 +3094,59 @@ internal fun SharedSyntaxHighlightedCodeBlock(
                 )
             }
         }
+    }
+}
+
+/**
+ * Orbit work state from real activity (text growth, reasoning, tool
+ * starts/finishes/output), never from the elapsed working timer.
+ * Idle ticks are 500ms; no activity for ~8s reads as Stalled.
+ */
+@Composable
+private fun rememberSharedAetherWorkState(message: SharedChatMessage): AetherWorkState {
+    val allTools = message.tools + message.responseBlocks.flatMap { block ->
+        when (block) {
+            is SharedAssistantResponseBlock.ToolGroup -> block.tools
+            is SharedAssistantResponseBlock.Reasoning -> block.trace.toolInvocations
+            else -> emptyList()
+        }
+    }
+    val activitySignature = buildString {
+        append(message.text.length).append(';').append(message.reasoningText.length).append(';')
+        message.responseBlocks.forEach { block ->
+            when (block) {
+                is SharedAssistantResponseBlock.Text -> append("t").append(block.text.length).append(';')
+                is SharedAssistantResponseBlock.Reasoning -> append("r")
+                    .append(block.trace.chunks.size).append(':')
+                    .append(block.trace.latestStatusText.length).append(';')
+                is SharedAssistantResponseBlock.Status -> append("s").append(block.text.length).append(';')
+                is SharedAssistantResponseBlock.ToolGroup -> append("g").append(block.tools.size).append(';')
+            }
+        }
+        allTools.forEach { tool ->
+            append(tool.id).append(if (tool.isRunning) "1" else "0")
+                .append(tool.outputJson.length).append(';')
+        }
+    }
+    val tick by produceState(initialValue = 0L, key1 = message.id) {
+        while (true) {
+            delay(500L)
+            value += 1L
+        }
+    }
+    var lastActivityTick by remember(message.id) { mutableStateOf(0L) }
+    LaunchedEffect(activitySignature) { lastActivityTick = tick }
+    val idleMillis = ((tick - lastActivityTick).coerceAtLeast(0L)) * 500L
+    val hasText = message.text.isNotBlank() ||
+        message.responseBlocks.any { it is SharedAssistantResponseBlock.Text && it.text.isNotBlank() }
+    return when {
+        allTools.any { it.isRunning } -> AetherWorkState.ToolExecuting
+        message.status.isNotBlank() && !message.status.equals("Thinking", ignoreCase = true) ->
+            if (idleMillis > 12_000L) AetherWorkState.Stalled else AetherWorkState.Waiting
+        hasText && idleMillis < 2_500L -> AetherWorkState.Streaming
+        idleMillis > 8_000L -> AetherWorkState.Stalled
+        hasText -> AetherWorkState.Waiting
+        else -> AetherWorkState.Thinking
     }
 }
 

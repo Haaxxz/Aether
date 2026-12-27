@@ -104,6 +104,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -235,6 +236,62 @@ internal fun ConversationThinkingIndicator() {
     }
 }
 
+/**
+ * Derives the orbit's work state from real activity — token/text growth,
+ * reasoning chunks, tool starts/finishes/output — never from the elapsed
+ * "Working for …" timer. No activity for a while reads as Stalled.
+ */
+@Composable
+internal fun rememberAetherWorkState(
+    blocks: List<AssistantResponseBlock>,
+    pendingToolInvocations: List<ChatToolInvocation>,
+): AetherWorkState {
+    val allTools = blocks.flatMap { block ->
+        when (block) {
+            is AssistantResponseBlock.ToolGroup -> block.toolInvocations
+            is AssistantResponseBlock.Reasoning -> block.trace.toolInvocations
+            else -> emptyList()
+        }
+    } + pendingToolInvocations
+    val activitySignature = buildString {
+        blocks.forEach { block ->
+            when (block) {
+                is AssistantResponseBlock.Text -> append("t").append(block.text.length).append(';')
+                is AssistantResponseBlock.Reasoning -> append("r")
+                    .append(block.trace.chunks.size).append(':')
+                    .append(block.trace.latestStatusText.length).append(';')
+                is AssistantResponseBlock.Status -> append("s").append(block.text.length).append(';')
+                is AssistantResponseBlock.ToolGroup -> append("g").append(block.toolInvocations.size).append(';')
+            }
+        }
+        allTools.forEach { tool ->
+            append(tool.id).append(if (tool.isRunning) "1" else "0")
+                .append(tool.outputJson.length).append(';')
+        }
+    }
+    var lastActivityRealtimeMillis by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(activitySignature) {
+        lastActivityRealtimeMillis = SystemClock.elapsedRealtime()
+    }
+    val nowRealtimeMillis by produceState(initialValue = SystemClock.elapsedRealtime()) {
+        while (true) {
+            value = SystemClock.elapsedRealtime()
+            kotlinx.coroutines.delay(500L)
+        }
+    }
+    val idleMillis = (nowRealtimeMillis - lastActivityRealtimeMillis).coerceAtLeast(0L)
+    val hasText = blocks.any { it is AssistantResponseBlock.Text && it.text.isNotBlank() }
+    return when {
+        allTools.any { it.isRunning } -> AetherWorkState.ToolExecuting
+        blocks.any { it is AssistantResponseBlock.Status && it.text.isNotBlank() } ->
+            if (idleMillis > 12_000L) AetherWorkState.Stalled else AetherWorkState.Waiting
+        hasText && idleMillis < 2_500L -> AetherWorkState.Streaming
+        idleMillis > 8_000L -> AetherWorkState.Stalled
+        hasText -> AetherWorkState.Waiting
+        else -> AetherWorkState.Thinking
+    }
+}
+
 @Composable
 internal fun PendingAssistantTimeline(
     blocks: List<AssistantResponseBlock>,
@@ -344,7 +401,10 @@ internal fun PendingAssistantTimeline(
                 stateKey = pendingToolInvocationStateKey,
                 autoExpand = true,
             )
-            AetherOrbitIndicator(modifier = Modifier.padding(top = 8.dp))
+            AetherOrbitIndicator(
+                modifier = Modifier.padding(top = 8.dp),
+                state = rememberAetherWorkState(blocks, visiblePendingInvocations),
+            )
         }
         return
     }
@@ -447,7 +507,11 @@ internal fun PendingAssistantTimeline(
         // Signature orbit at the bottom of the current last line while
         // the turn is still working; the pending timeline only exists
         // during a live turn, so it disappears when the turn completes.
-        AetherOrbitIndicator(modifier = Modifier.padding(top = 8.dp))
+        // State comes from real activity, not the working timer above.
+        AetherOrbitIndicator(
+            modifier = Modifier.padding(top = 8.dp),
+            state = rememberAetherWorkState(blocks, pendingToolInvocations),
+        )
     }
 }
 
