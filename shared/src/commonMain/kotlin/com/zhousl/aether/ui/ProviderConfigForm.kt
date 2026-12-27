@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Key
@@ -310,6 +311,16 @@ class ProviderFormState constructor(
 
     fun setAllModelsEnabled(enabled: Boolean) {
         enabledModelIds = if (enabled) allModels else emptyList()
+    }
+
+    /** Enable/disable only [models] (e.g. the search-visible subset), leaving others untouched. */
+    fun setModelsEnabled(models: List<String>, enabled: Boolean) {
+        val targets = normalizeModelIds(models).filter(allModels::contains)
+        enabledModelIds = if (enabled) {
+            normalizeModelIds(enabledModelIds + targets)
+        } else {
+            enabledModelIds.filterNot(targets::contains)
+        }
     }
 
     fun applyFetchedModels(models: List<String>) {
@@ -629,8 +640,8 @@ fun ProviderConfigurationForm(
                     state.setModelEnabled(model, enabled)
                     onModelEnabledChange(state.buildConfig())
                 },
-                onSetAllModelsEnabled = { enabled ->
-                    state.setAllModelsEnabled(enabled)
+                onSetModelsEnabled = { models, enabled ->
+                    state.setModelsEnabled(models, enabled)
                     onModelEnabledChange(state.buildConfig())
                 },
                 onFetchModels = {
@@ -1283,7 +1294,7 @@ fun AddProviderWizard(
                         enabledModelIds = state.enabledModelIds,
                         isFetchingModels = isLoadingModels,
                         onToggleModel = state::setModelEnabled,
-                        onSetAllModelsEnabled = state::setAllModelsEnabled,
+                        onSetModelsEnabled = state::setModelsEnabled,
                         onFetchModels = {
                             state.isFetchingModelsLocally = true
                             onFetchModels(state.buildConfig()) { models ->
@@ -1636,6 +1647,20 @@ private fun providerFormStateSaver(
 
 fun parseManualModelIds(value: String): List<String> =
     normalizeModelIds(value.split('\n', ',', ';').map(String::trim))
+
+/**
+ * Live model-list search: case-insensitive substring match on the model id.
+ * Blank query returns the list unchanged. Multi-word queries match when every
+ * word appears, so "qwen uncensored" finds "qwen/qwen4-35b-a3b-uncensored".
+ */
+internal fun filterProviderModels(models: List<String>, query: String): List<String> {
+    val terms = query.trim().lowercase().split(Regex("\\s+")).filter(String::isNotEmpty)
+    if (terms.isEmpty()) return models
+    return models.filter { model ->
+        val haystack = model.lowercase()
+        terms.all(haystack::contains)
+    }
+}
 
 private fun normalizeModelIds(values: List<String>): List<String> =
     values
@@ -2101,7 +2126,7 @@ private fun ProviderModelListField(
     enabledModelIds: List<String>,
     isFetchingModels: Boolean,
     onToggleModel: (String, Boolean) -> Unit,
-    onSetAllModelsEnabled: (Boolean) -> Unit,
+    onSetModelsEnabled: (List<String>, Boolean) -> Unit,
     onFetchModels: () -> Unit,
 ) {
     // Merged view: each model once, however many pooled keys/configs
@@ -2109,6 +2134,17 @@ private fun ProviderModelListField(
     val models = remember(models) { normalizeModelIds(models) }
     val enabledModelIds = remember(enabledModelIds, models) {
         normalizeModelIds(enabledModelIds).filter(models::contains)
+    }
+    val enabledSet = remember(enabledModelIds) { enabledModelIds.toSet() }
+    // Search filters the saved list and the fetched list alike: both land in
+    // [models]. Filtering never touches enabled state.
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val isSearching = searchQuery.isNotBlank()
+    val visibleModels = remember(models, searchQuery) {
+        filterProviderModels(models, searchQuery)
+    }
+    val visibleEnabledCount = remember(visibleModels, enabledSet) {
+        visibleModels.count(enabledSet::contains)
     }
     Column(
         modifier = Modifier
@@ -2128,10 +2164,20 @@ private fun ProviderModelListField(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (models.isEmpty()) {
-                        stringResource(Res.string.provider_form_no_models_loaded)
-                    } else {
-                        stringResource(Res.string.provider_form_models_enabled_count, enabledModelIds.size, models.size)
+                    text = when {
+                        models.isEmpty() ->
+                            stringResource(Res.string.provider_form_no_models_loaded)
+                        isSearching -> stringResource(
+                            Res.string.provider_form_models_showing_count,
+                            visibleModels.size,
+                            models.size,
+                            enabledModelIds.size,
+                        )
+                        else -> stringResource(
+                            Res.string.provider_form_models_enabled_count,
+                            enabledModelIds.size,
+                            models.size,
+                        )
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = AetherOnSurface,
@@ -2156,48 +2202,132 @@ private fun ProviderModelListField(
 
         if (models.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
+            ProviderModelSearchField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+            )
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // While searching, select/clear applies to the visible subset
+                // only, and the labels say so. Hidden models keep their state.
                 ProviderModelListActionButton(
-                    label = stringResource(Res.string.provider_form_select_all_models),
-                    onClick = { onSetAllModelsEnabled(true) },
-                    enabled = enabledModelIds.size < models.size,
+                    label = stringResource(
+                        if (isSearching) {
+                            Res.string.provider_form_select_visible_models
+                        } else {
+                            Res.string.provider_form_select_all_models
+                        }
+                    ),
+                    onClick = { onSetModelsEnabled(visibleModels, true) },
+                    enabled = visibleEnabledCount < visibleModels.size,
                     modifier = Modifier.weight(1f),
                 )
                 ProviderModelListActionButton(
-                    label = stringResource(Res.string.provider_form_clear_all_models),
-                    onClick = { onSetAllModelsEnabled(false) },
-                    enabled = enabledModelIds.isNotEmpty(),
+                    label = stringResource(
+                        if (isSearching) {
+                            Res.string.provider_form_clear_visible_models
+                        } else {
+                            Res.string.provider_form_clear_all_models
+                        }
+                    ),
+                    onClick = { onSetModelsEnabled(visibleModels, false) },
+                    enabled = visibleEnabledCount > 0,
                     modifier = Modifier.weight(1f),
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(models, key = { model -> model }) { model ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleModel(model, !enabledModelIds.contains(model)) }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = enabledModelIds.contains(model),
-                            onCheckedChange = { checked -> onToggleModel(model, checked) },
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = model,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AetherOnSurface,
-                        )
+            if (visibleModels.isEmpty()) {
+                Text(
+                    text = stringResource(Res.string.provider_form_no_models_match_search),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AetherOnSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(visibleModels, key = { model -> model }) { model ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleModel(model, model !in enabledSet) }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = model in enabledSet,
+                                onCheckedChange = { checked -> onToggleModel(model, checked) },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = model,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = AetherOnSurface,
+                            )
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderModelSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(AetherSurfaceHigh.copy(alpha = 0.55f))
+            .padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = AetherOnSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 12.dp),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = AetherOnSurface),
+            cursorBrush = SolidColor(ProviderFormPrimary),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+            decorationBox = { innerTextField ->
+                Box {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = stringResource(Res.string.provider_form_search_models),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = AetherOnSurfaceVariant.copy(alpha = 0.5f),
+                        )
+                    }
+                    innerTextField()
+                }
+            },
+        )
+        if (value.isNotEmpty()) {
+            IconButton(onClick = { onValueChange("") }) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(Res.string.provider_form_clear_search),
+                    tint = AetherOnSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

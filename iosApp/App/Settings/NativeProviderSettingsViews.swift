@@ -243,6 +243,7 @@ private struct NativeProviderEditor: View {
     @State private var openedAuthorizationURL = ""
     @State private var wizardStage = 0
     @State private var providerSearch = ""
+    @State private var modelSearch = ""
     @State private var showAdvanced = false
     @State private var waitingForWizardModels = false
     @State private var wizardAuthMethod = "api_key"
@@ -369,8 +370,13 @@ private struct NativeProviderEditor: View {
                 if !fetchError.isEmpty {
                     Text(fetchError).foregroundStyle(.red).font(.caption)
                 }
+                modelSearchField
                 modelSelectionActions
-                ForEach(allModels, id: \.self) { modelID in
+                if filteredModels.isEmpty && !allModels.isEmpty {
+                    Text(model.text("No models match this search.", "没有模型匹配此搜索。"))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(filteredModels, id: \.self) { modelID in
                     Toggle(modelID, isOn: Binding(
                         get: { draft.enabledModels.contains(modelID) },
                         set: { enabled in if enabled { draft.enabledModels.insert(modelID) } else { draft.enabledModels.remove(modelID) } }
@@ -506,8 +512,13 @@ private struct NativeProviderEditor: View {
                     Text(model.text("No models were returned. Add a model ID above or try again.", "未获取到模型。请在上方添加模型 ID，或重试。"))
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                modelSearchField
                 modelSelectionActions
-                ForEach(allModels, id: \.self) { modelID in
+                if filteredModels.isEmpty && !allModels.isEmpty {
+                    Text(model.text("No models match this search.", "没有模型匹配此搜索。"))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(filteredModels, id: \.self) { modelID in
                     Toggle(modelID, isOn: Binding(
                         get: { draft.enabledModels.contains(modelID) },
                         set: { enabled in if enabled { draft.enabledModels.insert(modelID) } else { draft.enabledModels.remove(modelID) } }
@@ -544,18 +555,60 @@ private struct NativeProviderEditor: View {
     }
 
     @ViewBuilder
+    private var filteredModels: [String] {
+        let terms = modelSearch.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !terms.isEmpty else { return allModels }
+        return allModels.filter { modelID in
+            let haystack = modelID.lowercased()
+            return terms.allSatisfy { haystack.contains($0) }
+        }
+    }
+
+    private var isSearchingModels: Bool {
+        !modelSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var modelSearchField: some View {
+        if !allModels.isEmpty {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(model.text("Search models", "搜索模型"), text: $modelSearch)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if isSearchingModels {
+                    Text("\(filteredModels.count) of \(allModels.count)")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button { modelSearch = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(model.text("Clear search", "清除搜索"))
+                }
+            }
+        }
+    }
+
     private var modelSelectionActions: some View {
         if !allModels.isEmpty {
+            // While searching, select/clear applies to the visible subset only.
             HStack {
-                Button(model.text("Select all", "全选", "همه را انتخاب کنید", "Выбрать все")) {
-                    draft.enabledModels = Set(allModels)
+                Button(isSearchingModels
+                    ? model.text("Select visible", "选择可见")
+                    : model.text("Select all", "全选", "همه را انتخاب کنید", "Выбрать все")) {
+                    draft.enabledModels.formUnion(filteredModels)
                 }
-                .disabled(Set(allModels).isSubset(of: draft.enabledModels))
+                .disabled(Set(filteredModels).isSubset(of: draft.enabledModels))
                 Spacer()
-                Button(model.text("Clear all", "取消全选", "پاک کردن همه", "Очистить все")) {
-                    draft.enabledModels.removeAll()
+                Button(isSearchingModels
+                    ? model.text("Clear visible", "清除可见")
+                    : model.text("Clear all", "取消全选", "پاک کردن همه", "Очистить все")) {
+                    if isSearchingModels {
+                        draft.enabledModels.subtract(filteredModels)
+                    } else {
+                        draft.enabledModels.removeAll()
+                    }
                 }
-                .disabled(draft.enabledModels.isEmpty)
+                .disabled(draft.enabledModels.intersection(filteredModels).isEmpty)
             }
             .buttonStyle(.borderless)
         }

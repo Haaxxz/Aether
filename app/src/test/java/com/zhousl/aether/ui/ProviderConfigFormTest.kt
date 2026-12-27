@@ -14,6 +14,33 @@ import org.junit.Test
 
 class ProviderConfigFormTest {
     @Test
+    fun modelSearchFiltersCaseInsensitivelyAndByEveryWord() {
+        val models = listOf(
+            "qwen/qwen4-35b-a3b-uncensored",
+            "inferway/qwen3.8-27b-uncensored",
+            "z-ai/glm-5.3-uncensored",
+            "moonshotai/kimi-k3.1-pro-uncensored",
+        )
+        assertEquals(models, filterProviderModels(models, ""))
+        assertEquals(models, filterProviderModels(models, "  "))
+        assertEquals(listOf(models[0], models[1]), filterProviderModels(models, "QWEN"))
+        assertEquals(listOf(models[0]), filterProviderModels(models, "qwen 35b"))
+        assertEquals(listOf(models[2]), filterProviderModels(models, "glm-5.3"))
+        assertEquals(emptyList<String>(), filterProviderModels(models, "deepseek"))
+    }
+
+    @Test
+    fun setModelsEnabledOnlyTouchesVisibleSubset() {
+        val state = ProviderFormState.fromConfig(null)
+        state.applyFetchedModels(listOf("model-a", "model-b", "model-c"))
+        // Fetched models start enabled; clearing the visible subset keeps the rest.
+        state.setModelsEnabled(listOf("model-a", "model-b"), false)
+        assertEquals(listOf("model-c"), state.enabledModelIds)
+        state.setModelsEnabled(listOf("model-b"), true)
+        assertEquals(setOf("model-b", "model-c"), state.enabledModelIds.toSet())
+    }
+
+    @Test
     fun catalogIncludesEveryPiBuiltInProviderAndCustomEndpoint() {
         assertEquals(35, PiProviderCatalog.builtInProviders.size)
         assertEquals(36, PiProviderCatalog.providers.size)
