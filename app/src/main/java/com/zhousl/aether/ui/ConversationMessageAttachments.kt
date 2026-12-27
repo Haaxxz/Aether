@@ -426,6 +426,7 @@ fun ModelScanStatusCard(
         .orEmpty()
     val attempts = lines.drop(1).filter(String::isNotBlank)
     val isScanning = state == "scanning"
+    val scanSpec = toolCallStyleSpec(LocalToolCallStyle.current)
     var expanded by rememberSaveable(text, attempts.size) { mutableStateOf(false) }
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
@@ -440,7 +441,8 @@ fun ModelScanStatusCard(
                 animationSpec = tween(durationMillis = ToolTransitionDurationMillis, easing = ToolTransitionEasing),
             )
             .noRippleClickable { expanded = !expanded }
-            .padding(top = 6.dp),
+            .padding(top = 6.dp)
+            .toolCallStyleChrome(scanSpec),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -457,10 +459,12 @@ fun ModelScanStatusCard(
                 )
             } else {
                 Text(
-                    text = text,
+                    text = scanSpec.prefix + text,
                     modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = AetherOnSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = if (scanSpec.monospace) FontFamily.Monospace else FontFamily.Default,
+                    ),
+                    color = if (scanSpec.isTerminal) scanSpec.accent else AetherOnSurfaceVariant,
                 )
             }
             Icon(
@@ -520,8 +524,11 @@ fun ModelScanStatusCard(
                     ) {
                         Text(
                             text = attempt,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AetherOnSurfaceVariant.copy(alpha = lineAlpha),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = if (scanSpec.monospace) FontFamily.Monospace else FontFamily.Default,
+                            ),
+                            color = (if (scanSpec.isTerminal) scanSpec.text else AetherOnSurfaceVariant)
+                                .copy(alpha = lineAlpha),
                             maxLines = if (expanded) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -532,7 +539,7 @@ fun ModelScanStatusCard(
                 Text(
                     text = "+${attempts.size - 3} earlier attempts — tap to expand",
                     style = MaterialTheme.typography.bodySmall,
-                    color = AetherOnSurfaceVariant.copy(alpha = 0.5f),
+                    color = (if (scanSpec.isTerminal) scanSpec.muted else AetherOnSurfaceVariant).copy(alpha = 0.5f),
                 )
             }
         }
@@ -574,6 +581,13 @@ fun ToolInvocationCard(
         )
     }
     var expanded by rememberSaveable(toolInvocation.id) { mutableStateOf(false) }
+    val spec = toolCallStyleSpec(LocalToolCallStyle.current)
+    val titleColor = when {
+        !spec.isTerminal -> AetherOnSurfaceVariant
+        toolInvocation.isRunning -> spec.accent
+        detail.result?.contains("error", ignoreCase = true) == true -> spec.error
+        else -> spec.success
+    }
     LaunchedEffect(
         toolInvocation.id,
         toolInvocation.isRunning,
@@ -603,20 +617,23 @@ fun ToolInvocationCard(
                 animationSpec = tween(durationMillis = ToolTransitionDurationMillis, easing = ToolTransitionEasing),
             )
             .noRippleClickable { expanded = !expanded }
-            .padding(top = topPadding),
+            .padding(top = topPadding)
+            .toolCallStyleChrome(spec),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (toolInvocation.isRunning) {
             ShimmerStatusText(
-                text = title,
+                text = spec.prefix + title,
                 travelDurationMillis = 3200,
                 pauseDurationMillis = 1000,
             )
         } else {
             Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = AetherOnSurfaceVariant,
+                text = spec.prefix + title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = if (spec.monospace) FontFamily.Monospace else FontFamily.Default,
+                ),
+                color = titleColor,
             )
         }
         AnimatedVisibility(
@@ -642,11 +659,13 @@ fun ToolInvocationCard(
                 SyntaxHighlightedCodeBlock(
                     label = stringResource(R.string.tool_invocation_command),
                     content = remember(detail.command) { highlightBashCommand(detail.command) },
+                    styleSpec = spec,
                 )
                 detail.result?.let { result ->
                     SyntaxHighlightedCodeBlock(
                         label = stringResource(R.string.tool_invocation_result),
                         content = remember(result) { highlightToolResult(result) },
+                        styleSpec = spec,
                     )
                 }
             }
@@ -673,22 +692,33 @@ internal fun SyntaxHighlightedCodeBlock(
     modifier: Modifier = Modifier,
     maxHeight: Dp = 220.dp,
     scrollState: ScrollState = rememberScrollState(),
+    styleSpec: ToolCallStyleSpec? = null,
 ) {
+    val terminal = styleSpec?.takeIf { it.isTerminal }
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = AetherOnSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = if (terminal != null) FontFamily.Monospace else FontFamily.Default,
+            ),
+            color = terminal?.muted ?: AetherOnSurfaceVariant,
         )
         SelectionContainer {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(AetherSurfaceHigh)
+                    .clip(RoundedCornerShape(terminal?.cornerRadius ?: 16.dp))
+                    .background(terminal?.background ?: AetherSurfaceHigh)
+                    .then(
+                        if (terminal != null) {
+                            Modifier.border(1.dp, terminal.border, RoundedCornerShape(terminal.cornerRadius))
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .heightIn(max = maxHeight)
                     .verticalScroll(scrollState),
@@ -696,7 +726,7 @@ internal fun SyntaxHighlightedCodeBlock(
                 Text(
                     text = content,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = AetherOnSurface,
+                    color = terminal?.text ?: AetherOnSurface,
                 )
             }
         }

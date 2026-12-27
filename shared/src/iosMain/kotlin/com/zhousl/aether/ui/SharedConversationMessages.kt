@@ -25,6 +25,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
@@ -2930,6 +2931,7 @@ private fun SharedToolInvocationCard(
     topPadding: Dp = 6.dp,
 ) {
     var expanded by rememberSaveable(tool.id) { mutableStateOf(false) }
+    val spec = toolCallStyleSpec(LocalToolCallStyle.current)
     val noOutputLabel = stringResource(Res.string.chat_no_output)
     val contentTruncatedLabel = stringResource(Res.string.chat_content_truncated)
     val exitCode = remember(tool.outputJson) {
@@ -2977,19 +2979,26 @@ private fun SharedToolInvocationCard(
                 interactionSource = interactionSource,
                 indication = null,
             ) { expanded = !expanded }
-            .padding(top = topPadding),
+            .padding(top = topPadding)
+            .toolCallStyleChrome(spec),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (tool.isRunning) {
             SharedReasoningShimmerText(
-                text = toolTitle(tool),
+                text = spec.prefix + toolTitle(tool),
                 travelDurationMillis = 3_200,
             )
         } else {
             Text(
-                text = toolTitle(tool),
-                color = AetherOnSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
+                text = spec.prefix + toolTitle(tool),
+                color = when {
+                    !spec.isTerminal -> AetherOnSurfaceVariant
+                    detail.result?.contains("error", ignoreCase = true) == true -> spec.error
+                    else -> spec.success
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = if (spec.monospace) FontFamily.Monospace else FontFamily.Default,
+                ),
             )
         }
         AnimatedVisibility(
@@ -3006,12 +3015,14 @@ private fun SharedToolInvocationCard(
                     label = stringResource(Res.string.tool_invocation_command),
                     content = remember(detail.command) { highlightSharedBashCommand(detail.command) },
                     maxHeight = 220,
+                    styleSpec = spec,
                 )
                 detail.result?.let { result ->
                     SharedToolCodeBlock(
                         label = stringResource(Res.string.tool_invocation_result),
                         content = remember(result) { highlightSharedToolResult(result) },
                         maxHeight = 220,
+                        styleSpec = spec,
                     )
                 }
             }
@@ -3024,11 +3035,13 @@ private fun SharedToolCodeBlock(
     label: String,
     content: AnnotatedString,
     maxHeight: Int,
+    styleSpec: ToolCallStyleSpec? = null,
 ) {
     SharedSyntaxHighlightedCodeBlock(
         label = label,
         content = content,
         maxHeight = maxHeight.dp,
+        styleSpec = styleSpec,
     )
 }
 
@@ -3039,18 +3052,35 @@ internal fun SharedSyntaxHighlightedCodeBlock(
     modifier: Modifier = Modifier,
     maxHeight: Dp = 220.dp,
     scrollState: ScrollState = rememberScrollState(),
+    styleSpec: ToolCallStyleSpec? = null,
 ) {
+    val terminal = styleSpec?.takeIf { it.isTerminal }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = AetherOnSurfaceVariant)
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = if (terminal != null) FontFamily.Monospace else FontFamily.Default,
+            ),
+            color = terminal?.muted ?: AetherOnSurfaceVariant,
+        )
         SelectionContainer {
             Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(AetherSurfaceHigh).padding(horizontal = 12.dp, vertical = 10.dp)
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(terminal?.cornerRadius ?: 16.dp))
+                    .background(terminal?.background ?: AetherSurfaceHigh)
+                    .then(
+                        if (terminal != null) {
+                            Modifier.border(1.dp, terminal.border, RoundedCornerShape(terminal.cornerRadius))
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
                     .heightIn(max = maxHeight).verticalScroll(scrollState),
             ) {
                 Text(
                     content,
-                    color = AetherOnSurface,
+                    color = terminal?.text ?: AetherOnSurface,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
                 )

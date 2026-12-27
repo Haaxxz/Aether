@@ -120,6 +120,34 @@ enum class AppThemeMode(
     }
 }
 
+/**
+ * Terminal-inspired presets for how tool calls render in chat.
+ * [MinimalMono] is the original uncoloured look and the default, so
+ * existing installs see no change until a style is picked.
+ */
+@Serializable
+enum class ToolCallStyle(
+    val storageValue: String,
+    val displayName: String,
+    val description: String,
+) {
+    MinimalMono("minimal_mono", "Minimal Mono", "Current style, no colour"),
+    ClassicTerminal("classic_terminal", "Classic Terminal", "Green on black, $ prompt"),
+    AmberCrt("amber_crt", "Amber CRT", "Amber phosphor on black"),
+    Matrix("matrix", "Matrix", "Bright green rain on near-black"),
+    SolarizedDark("solarized_dark", "Solarized Dark", "Solarized teal and blue"),
+    Dracula("dracula", "Dracula", "Purple and pink on dark slate"),
+    Nord("nord", "Nord", "Frost blues on polar night"),
+    Monokai("monokai", "Monokai", "Warm syntax colours on charcoal"),
+    Blueprint("blueprint", "Blueprint", "White lines on blueprint blue"),
+    PaperInk("paper_ink", "Paper / Ink", "Black ink on paper white");
+
+    companion object {
+        fun fromStorage(value: String?): ToolCallStyle =
+            entries.firstOrNull { it.storageValue == value } ?: MinimalMono
+    }
+}
+
 @Serializable
 enum class AgentWorkspaceMode(
     val storageValue: String,
@@ -216,6 +244,7 @@ data class AppSettings(
     val agentModeDisplayOrientation: AgentModeDisplayOrientation = AgentModeDisplayOrientation.Device,
     val language: AppLanguage = defaultAppLanguage(),
     val themeMode: AppThemeMode = AppThemeMode.System,
+    val toolCallStyle: ToolCallStyle = ToolCallStyle.MinimalMono,
     val defaultChatModelKey: String = "",
     val defaultTitleModelKey: String = "",
     val defaultSummarizingModelKey: String = "",

@@ -173,6 +173,7 @@ import com.zhousl.aether.data.DisabledAuxiliaryModelKey
 import com.zhousl.aether.data.ChatUsageStatisticsSnapshot
 import com.zhousl.aether.data.AppLanguage
 import com.zhousl.aether.data.AppThemeMode
+import com.zhousl.aether.data.ToolCallStyle
 import com.zhousl.aether.data.LlmProviderConfig
 import com.zhousl.aether.data.PiProviderCatalog
 import com.zhousl.aether.data.LocalRuntimeId
@@ -444,6 +445,7 @@ fun SettingsScreen(
     onCancelVirtualDisplayAuthorization: () -> Unit,
     language: AppLanguage,
     themeMode: AppThemeMode,
+    toolCallStyle: ToolCallStyle = ToolCallStyle.MinimalMono,
     defaultChatModelKey: String,
     defaultTitleModelKey: String,
     defaultSummarizingModelKey: String,
@@ -494,6 +496,7 @@ fun SettingsScreen(
     onSaveAgentModeAuthorization: (Boolean, AgentModeAuthorizationMethod) -> Unit,
     onUpdateLanguage: (AppLanguage) -> Unit,
     onUpdateThemeMode: (AppThemeMode) -> Unit,
+    onUpdateToolCallStyle: (ToolCallStyle) -> Unit = {},
     onUpsertProviderConfig: (LlmProviderConfig) -> Unit,
     onRemoveProviderConfig: (String) -> Unit,
     onMoveProviderConfig: (String, Int) -> Unit = { _, _ -> },
@@ -589,6 +592,9 @@ fun SettingsScreen(
     var themeModeValue by rememberSaveable {
         mutableStateOf(themeMode)
     }
+    var toolCallStyleValue by rememberSaveable {
+        mutableStateOf(toolCallStyle)
+    }
     LaunchedEffect(
         autoCleanOldCommandHistory,
         oldCommandHistoryRetentionHours,
@@ -601,6 +607,9 @@ fun SettingsScreen(
     }
     LaunchedEffect(themeMode) {
         themeModeValue = themeMode
+    }
+    LaunchedEffect(toolCallStyle) {
+        toolCallStyleValue = toolCallStyle
     }
     var defaultChatModelKeyValue by rememberSaveable { mutableStateOf(defaultChatModelKey) }
     var defaultTitleModelKeyValue by rememberSaveable { mutableStateOf(defaultTitleModelKey) }
@@ -789,6 +798,11 @@ fun SettingsScreen(
                     themeModeValue = it
                     onUpdateThemeMode(it)
                     persistSettings()
+                },
+                selectedToolCallStyle = toolCallStyleValue,
+                onToolCallStyleSelected = {
+                    toolCallStyleValue = it
+                    onUpdateToolCallStyle(it)
                 },
                 onBack = { currentPage = SettingsPage.Hub.name },
             )

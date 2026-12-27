@@ -175,6 +175,7 @@ import com.zhousl.aether.data.DisabledAuxiliaryModelKey
 import com.zhousl.aether.data.ChatUsageStatisticsSnapshot
 import com.zhousl.aether.data.AppLanguage
 import com.zhousl.aether.data.AppThemeMode
+import com.zhousl.aether.data.ToolCallStyle
 import com.zhousl.aether.data.LlmProviderConfig
 import com.zhousl.aether.data.PiProviderCatalog
 import com.zhousl.aether.data.LocalRuntimeId
@@ -310,6 +311,8 @@ internal fun GeneralSettingsPageV2(
     onLanguageSelected: (AppLanguage) -> Unit,
     selectedThemeMode: AppThemeMode,
     onThemeModeSelected: (AppThemeMode) -> Unit,
+    selectedToolCallStyle: ToolCallStyle = ToolCallStyle.MinimalMono,
+    onToolCallStyleSelected: (ToolCallStyle) -> Unit = {},
     onBack: () -> Unit,
 ) {
     SubPageScaffold(title = stringResource(R.string.settings_general), onBack = onBack) {
@@ -347,6 +350,29 @@ internal fun GeneralSettingsPageV2(
                     )
                 },
             )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        SettingsCardGroup {
+            Column(modifier = Modifier.padding(16.dp)) {
+                SelectionDropdownField(
+                    label = stringResource(R.string.settings_tool_call_style),
+                    supportingText = stringResource(R.string.settings_tool_call_style_description),
+                    selectedLabel = selectedToolCallStyle.displayName,
+                    options = ToolCallStyle.entries.map { option ->
+                        SelectionOption(
+                            key = option.storageValue,
+                            title = option.displayName,
+                            subtitle = option.description,
+                            selected = option == selectedToolCallStyle,
+                            onClick = { onToolCallStyleSelected(option) },
+                        )
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+                ToolCallStylePreview(style = selectedToolCallStyle)
+            }
         }
     }
 }

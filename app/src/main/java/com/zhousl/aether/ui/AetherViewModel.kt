@@ -2507,6 +2507,15 @@ class AetherViewModel(
         }
     }
 
+    fun updateToolCallStyle(toolCallStyle: com.zhousl.aether.data.ToolCallStyle) {
+        _uiState.update { current ->
+            current.copy(settings = current.settings.copy(toolCallStyle = toolCallStyle))
+        }
+        viewModelScope.launch {
+            settingsRepository.updateToolCallStyle(toolCallStyle)
+        }
+    }
+
     fun updateAppThemeMode(themeMode: AppThemeMode) {
         _uiState.update { current ->
             current.copy(settings = current.settings.copy(themeMode = themeMode))

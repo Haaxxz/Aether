@@ -609,6 +609,7 @@ internal fun AppSettings.toJson(): JSONObject = JSONObject().apply {
         put("agentModeAuthorizationMethod", agentModeAuthorizationMethod.storageValue)
         put("language", language.storageValue)
         put("themeMode", themeMode.storageValue)
+        put("toolCallStyle", toolCallStyle.storageValue)
         put("defaultChatModelKey", defaultChatModelKey)
         put("defaultTitleModelKey", defaultTitleModelKey)
         put("defaultSummarizingModelKey", defaultSummarizingModelKey)
@@ -723,6 +724,7 @@ internal fun AetherViewModel.parseImportedSettings(json: JSONObject?): AppSettin
                 defaults.language,
             ),
             themeMode = AppThemeMode.fromStorage(json.optString("themeMode")),
+            toolCallStyle = com.zhousl.aether.data.ToolCallStyle.fromStorage(json.optString("toolCallStyle")),
             defaultChatModelKey = json.optString("defaultChatModelKey", defaults.defaultChatModelKey),
             defaultTitleModelKey = json.optString("defaultTitleModelKey", defaults.defaultTitleModelKey),
             defaultSummarizingModelKey = json.optString("defaultSummarizingModelKey", defaults.defaultSummarizingModelKey),

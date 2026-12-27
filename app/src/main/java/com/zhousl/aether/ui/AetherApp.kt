@@ -438,6 +438,7 @@ fun AetherApp(
     CompositionLocalProvider(
         LocalAetherExtensionUiController provides extensionController,
         LocalShowcaseControls provides showcaseControls,
+        LocalToolCallStyle provides uiState.settings.toolCallStyle,
     ) {
         AetherTheme(
             themeMode = uiState.settings.themeMode,
@@ -1187,6 +1188,7 @@ private fun AetherAppContent(
                     onCancelVirtualDisplayAuthorization = viewModel::cancelVirtualDisplayAuthorization,
                     language = language,
                     themeMode = uiState.settings.themeMode,
+                    toolCallStyle = uiState.settings.toolCallStyle,
                     defaultChatModelKey = uiState.settings.defaultChatModelKey,
                     defaultTitleModelKey = uiState.settings.defaultTitleModelKey,
                     defaultSummarizingModelKey = uiState.settings.defaultSummarizingModelKey,
@@ -1231,6 +1233,7 @@ private fun AetherAppContent(
                         AetherLocaleManager.apply(language)
                     },
                     onUpdateThemeMode = viewModel::updateAppThemeMode,
+                    onUpdateToolCallStyle = viewModel::updateToolCallStyle,
                     onUpsertProviderConfig = viewModel::upsertProviderConfig,
                     onRemoveProviderConfig = viewModel::removeProviderConfig,
                     onMoveProviderConfig = viewModel::moveProviderConfig,

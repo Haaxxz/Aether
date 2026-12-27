@@ -896,6 +896,7 @@ fun IosComposeApp(
         themeMode = sharedAppSettings.themeMode,
         language = sharedAppSettings.language,
     ) {
+    CompositionLocalProvider(LocalToolCallStyle provides sharedAppSettings.toolCallStyle) {
         val reduceMotion = LocalReduceMotion.current
         val finishEditingBeforeCompactingMessage = stringResource(Res.string.message_finish_editing_before_compacting)
         val noConversationToCompactMessage = stringResource(Res.string.message_no_conversation_to_compact)
@@ -4425,6 +4426,7 @@ fun IosComposeApp(
         }
         }
         }
+    }
     }
     }
 }
@@ -9199,6 +9201,7 @@ internal fun buildNativeSettingsSnapshot(
     put("settings", JsonObject(serializedSettings + mapOf(
         "language" to JsonPrimitive(settings.language.storageValue),
         "themeMode" to JsonPrimitive(settings.themeMode.storageValue),
+        "toolCallStyle" to JsonPrimitive(settings.toolCallStyle.storageValue),
     )))
     put("providers", Json.parseToJsonElement(serializeProviderConfigs(providerConfigs)))
     put("providerCatalog", buildJsonArray {
@@ -9496,6 +9499,8 @@ internal fun AppSettings.withNativeSettingsPatch(patch: JsonObject): AppSettings
         ?.let(com.zhousl.aether.data.AppLanguage::fromStorage) ?: language,
     themeMode = patch.nativeStringOrNull("themeMode")
         ?.let(com.zhousl.aether.data.AppThemeMode::fromStorage) ?: themeMode,
+    toolCallStyle = patch.nativeStringOrNull("toolCallStyle")
+        ?.let(com.zhousl.aether.data.ToolCallStyle::fromStorage) ?: toolCallStyle,
     systemPrompt = patch.nativeStringOrNull("systemPrompt") ?: systemPrompt,
     llmInactivityReconnectTimeoutSeconds = patch.nativeInt("llmInactivityReconnectTimeoutSeconds")
         ?.let(::normalizeLlmInactivityReconnectTimeoutSeconds)

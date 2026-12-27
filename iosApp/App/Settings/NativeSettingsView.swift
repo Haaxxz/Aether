@@ -44,6 +44,7 @@ final class NativeSettingsModel: NSObject, ObservableObject, @preconcurrency Ios
 
     var language: String { string(settings, "language", fallback: "en") }
     var themeMode: String { string(settings, "themeMode", fallback: "system") }
+    var toolCallStyle: String { string(settings, "toolCallStyle", fallback: "minimal_mono") }
 
     func text(_ english: String, _ chinese: String, _ persian: String? = nil, _ russian: String? = nil) -> String {
         switch language {
@@ -332,6 +333,25 @@ private struct NativeGeneralSettingsView: View {
             } footer: {
                 Text(model.text("Use the system appearance or choose a fixed theme.", "跟随系统外观，或选择固定主题。"))
             }
+            Section {
+                Picker(model.text("Tool call style", "工具调用样式"), selection: toolCallStyleBinding) {
+                    Text("Minimal Mono").tag("minimal_mono")
+                    Text("Classic Terminal").tag("classic_terminal")
+                    Text("Amber CRT").tag("amber_crt")
+                    Text("Matrix").tag("matrix")
+                    Text("Solarized Dark").tag("solarized_dark")
+                    Text("Dracula").tag("dracula")
+                    Text("Nord").tag("nord")
+                    Text("Monokai").tag("monokai")
+                    Text("Blueprint").tag("blueprint")
+                    Text("Paper / Ink").tag("paper_ink")
+                }
+                ToolCallStylePreviewView(style: model.toolCallStyle)
+            } header: {
+                Text(model.text("Tool call style", "工具调用样式"))
+            } footer: {
+                Text(model.text("Terminal-style colours and text for tool calls in chat.", "聊天中工具调用的终端风格颜色与文本。"))
+            }
         }
         .navigationTitle(model.text("General Settings", "通用设置"))
         .navigationBarTitleDisplayMode(.inline)
@@ -345,6 +365,10 @@ private struct NativeGeneralSettingsView: View {
         Binding(get: { model.themeMode }, set: { model.patch(["themeMode": $0]) })
     }
 
+    private var toolCallStyleBinding: Binding<String> {
+        Binding(get: { model.toolCallStyle }, set: { model.patch(["toolCallStyle": $0]) })
+    }
+
     private var languageLabel: String {
         switch model.language { case "zh-CN": "简体中文"; case "fa": "فارسی"; case "ru": "Русский"; default: "English" }
     }
@@ -355,6 +379,39 @@ private struct NativeGeneralSettingsView: View {
         case "dark": "Dark"
         default: "System"
         }
+    }
+}
+
+
+private struct ToolCallStylePreviewView: View {
+    let style: String
+
+    private var colors: (bg: Color, text: Color, accent: Color, prefix: String) {
+        switch style {
+        case "classic_terminal": (.black, .green, Color(red: 0.49, green: 1, blue: 0.62), "$ ")
+        case "amber_crt": (Color(red: 0.08, green: 0.05, blue: 0.01), .orange, .yellow, "> ")
+        case "matrix": (.black, Color(red: 0, green: 1, blue: 0.25), .white, "λ ")
+        case "solarized_dark": (Color(red: 0, green: 0.17, blue: 0.21), Color(red: 0.58, green: 0.63, blue: 0.63), .blue, "❯ ")
+        case "dracula": (Color(red: 0.16, green: 0.16, blue: 0.21), .white, .purple, "● ")
+        case "nord": (Color(red: 0.18, green: 0.20, blue: 0.25), .white, .cyan, "› ")
+        case "monokai": (Color(red: 0.15, green: 0.16, blue: 0.13), .white, .pink, "» ")
+        case "blueprint": (Color(red: 0.04, green: 0.24, blue: 0.57), .white, .yellow, "▸ ")
+        case "paper_ink": (Color(red: 0.97, green: 0.95, blue: 0.91), .black, .brown, "— ")
+        default: (.clear, .secondary, .secondary, "")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(colors.prefix)bash · ls ~/workspace").foregroundColor(colors.accent)
+            Text("aether-import.json  notes.md  build/").foregroundColor(colors.text)
+            Text("✓ exit 0 · 42ms").foregroundColor(colors.text)
+        }
+        .font(.system(.footnote, design: .monospaced))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(colors.bg)
+        .cornerRadius(8)
     }
 }
 

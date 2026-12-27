@@ -207,6 +207,8 @@
     <string name="settings_system_theme_subtitle">Follow the system light or dark appearance.</string>
     <string name="settings_light_theme_subtitle">Keep the current bright appearance.</string>
     <string name="settings_dark_theme_subtitle">Use a darker interface across the app.</string>
+    <string name="settings_tool_call_style">Tool call style</string>
+    <string name="settings_tool_call_style_description">Terminal-style colours and text for tool calls in chat.</string>
     <string name="settings_system_prompt">System prompt</string>
     <string name="settings_system_prompt_description">Instructions applied to every new conversation.</string>
     <string name="settings_workspace_mode">Workspace mode</string>
