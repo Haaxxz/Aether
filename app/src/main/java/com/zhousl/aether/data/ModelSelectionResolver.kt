@@ -134,7 +134,8 @@ fun resolveModelSettings(
  * round, other providers before the current one — so a single dead lane
  * never burns consecutive attempts and a working lane is reached early.
  * The caller keeps consuming this list until a call succeeds or it is
- * exhausted; there is no small attempt cap.
+ * exhausted; there is no small attempt cap. Providers whose entire API-key
+ * pool is in cooldown are excluded the same way as failed providers.
  */
 fun autoFallbackCandidates(
     providerConfigs: List<LlmProviderConfig>,
@@ -142,9 +143,17 @@ fun autoFallbackCandidates(
     triedModelKeys: Set<String>,
     failedProviderConfigIds: Set<String>,
 ): List<ProviderModelOption> {
+    val configsById = providerConfigs.associateBy { it.id }
     val options = providerConfigs.availableModelOptions()
         .filter { it.key !in triedModelKeys }
         .filter { it.providerConfigId !in failedProviderConfigIds }
+        // Multi-key providers whose whole key pool is in cooldown (auth /
+        // rate-limit) are dead lanes for now; a provider with any key left
+        // stays a candidate and rotation picks the available key.
+        .filter { option ->
+            val config = configsById[option.providerConfigId]
+            config == null || !ProviderKeyCooldowns.allKeysCoolingDown(config)
+        }
     val byProvider = options.groupBy { it.providerConfigId }
     val providerOrder = byProvider.keys.sortedBy {
         if (it == currentSettings.providerConfigId) 1 else 0

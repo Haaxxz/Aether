@@ -72,6 +72,9 @@ import com.zhousl.aether.data.SessionTurnRequest
 import com.zhousl.aether.data.parseChatSessions
 import com.zhousl.aether.data.parseCustomHeaders
 import com.zhousl.aether.data.parseProviderConfigs
+import com.zhousl.aether.data.mergeSameBaseUrlProviderConfigs
+import com.zhousl.aether.data.remapModelOptionKey
+import com.zhousl.aether.data.withRemappedProviderConfigIds
 import com.zhousl.aether.data.serializeProviderConfigs
 import com.zhousl.aether.data.toJson
 import com.zhousl.aether.data.toJsonArray
@@ -481,10 +484,29 @@ internal fun AetherViewModel.parseFullAppImport(
                 if (id.isNotBlank() && jsonl.isNotBlank()) put(id, jsonl)
             }
         }
+        // Same-base-URL configs that differ only by key/models merge into
+        // one multi-key provider; stored model keys are remapped to the
+        // surviving config so session selections keep resolving.
+        val mergedProviders = mergeSameBaseUrlProviderConfigs(
+            parseProviderConfigs(json.optJSONArray("providerConfigs")?.toString().orEmpty())
+        )
+        val remappedSessions = if (mergedProviders.providerConfigIdRemap.isEmpty()) {
+            sessions
+        } else {
+            sessions.map { session ->
+                session.copy(
+                    selectedModelKey = remapModelOptionKey(
+                        session.selectedModelKey,
+                        mergedProviders.providerConfigIdRemap,
+                    )
+                )
+            }
+        }
         return AetherViewModel.ImportedAppData(
-            settings = parseImportedSettings(json.optJSONObject("settings")),
-            providerConfigs = parseProviderConfigs(json.optJSONArray("providerConfigs")?.toString().orEmpty()),
-            sessions = sessions,
+            settings = parseImportedSettings(json.optJSONObject("settings"))
+                .withRemappedProviderConfigIds(mergedProviders.providerConfigIdRemap),
+            providerConfigs = mergedProviders.configs,
+            sessions = remappedSessions,
             currentSessionId = json.optString("currentSessionId")
                 .takeIf { id -> id == DraftSessionId || sessions.any { it.id == id } }
                 ?: DraftSessionId,

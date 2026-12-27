@@ -316,6 +316,81 @@ class ProviderConfigSerializationTest {
     }
 
     @Test
+    fun providerConfigRoundTripsMultipleApiKeys() {
+        val serialized = serializeProviderConfigs(
+            listOf(
+                LlmProviderConfig(
+                    providerId = "custom",
+                    name = "Custom",
+                    piProviderId = "openai-compatible",
+                    apiKey = "key-one",
+                    apiKeys = listOf("key-one", "key-two", "key-three"),
+                    baseUrl = "https://api.example.com/v1",
+                    modelId = "model",
+                )
+            )
+        )
+
+        val config = parseProviderConfigs(serialized).single()
+        assertEquals(listOf("key-one", "key-two", "key-three"), config.effectiveApiKeys())
+        assertEquals("key-one", config.apiKey)
+        assertEquals(
+            listOf("key-one", "key-two", "key-three"),
+            listOf(config).availableModelOptions().single().apiKeys,
+        )
+    }
+
+    @Test
+    fun legacySingleApiKeyImportStillWorks() {
+        val configs = parseProviderConfigs(
+            JSONArray().put(
+                JSONObject()
+                    .put("providerId", "custom")
+                    .put("name", "Custom")
+                    .put("piProviderId", "openai-compatible")
+                    .put("apiKey", "only-key")
+                    .put("baseUrl", "https://api.example.com/v1")
+                    .put("modelId", "model")
+            ).toString()
+        )
+
+        assertEquals(listOf("only-key"), configs.single().effectiveApiKeys())
+    }
+
+    @Test
+    fun sameBaseUrlConfigsMergeIntoOneMultiKeyProviderOnImport() {
+        fun config(id: String, key: String, model: String) = LlmProviderConfig(
+            id = id,
+            providerId = id,
+            name = id,
+            piProviderId = "openai-compatible",
+            apiKey = key,
+            baseUrl = "https://api.example.com/v1",
+            modelId = model,
+            manualModelIds = listOf(model),
+            enabledModelIds = listOf(model),
+        )
+        val merged = mergeSameBaseUrlProviderConfigs(
+            listOf(
+                config("first", "key-one", "model-a"),
+                config("second", "key-two", "model-b"),
+                config("other", "key-three", "model-c").copy(
+                    baseUrl = "https://other.example.com/v1",
+                ),
+            )
+        )
+
+        assertEquals(2, merged.configs.size)
+        val survivor = merged.configs.first()
+        assertEquals(listOf("key-one", "key-two"), survivor.effectiveApiKeys())
+        assertEquals(listOf("model-a", "model-b"), survivor.enabledModelIds.sorted())
+        assertEquals(
+            "first::model-b",
+            remapModelOptionKey("second::model-b", merged.providerConfigIdRemap),
+        )
+    }
+
+    @Test
     fun providerConfigDropsEnabledManualModelWhenManualModelIdIsRemoved() {
         val config = LlmProviderConfig(
             providerId = "custom",

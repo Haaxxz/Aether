@@ -1707,7 +1707,9 @@ class AetherViewModel(
         selectedSkillIds: List<String>,
     ) {
         _uiState.update {
-            val inheritedModelKey = currentConversationModelKey(it)
+            // New chat scans the model list fresh on its first turn: no
+            // model is inherited from the previous chat. A manual pick in
+            // the draft (setCurrentChatModelSelection) fills this in.
             val enabledSkillIds = it.installedSkills
                 .filter(InstalledSkill::isEnabled)
                 .map(InstalledSkill::id)
@@ -1717,7 +1719,7 @@ class AetherViewModel(
                 currentSessionId = DraftSessionId,
                 draftInput = "",
                 draftAttachments = emptyList(),
-                draftSelectedModelKey = inheritedModelKey,
+                draftSelectedModelKey = "",
                 draftSelectedSkillIds = selectedSkillIds.filter(enabledSkillIds::contains),
                 draftSelectedMcpServerIds = emptyList(),
                 draftAgentModeEnabled = false,
@@ -1735,7 +1737,6 @@ class AetherViewModel(
 
     private fun initializeStartupDraftModelIfReady() {
         if (didInitializeStartupDraftModel) return
-        var sessionToPersist: Pair<String, String>? = null
         _uiState.update { current ->
             val options = current.providerConfigs.availableModelOptions()
             if (
@@ -1744,27 +1745,10 @@ class AetherViewModel(
                 options.isEmpty()
             ) return@update current
             didInitializeStartupDraftModel = true
-            val defaultModelKey = resolveDefaultChatModelKey(current.settings, current.providerConfigs)
-            if (current.currentSessionId == DraftSessionId) {
-                current.copy(draftSelectedModelKey = defaultModelKey)
-            } else {
-                sessionToPersist = current.currentSessionId to defaultModelKey
-                current.copy(
-                    sessions = current.sessions.map { session ->
-                        if (session.id == current.currentSessionId) {
-                            session.copy(selectedModelKey = defaultModelKey)
-                        } else {
-                            session
-                        }
-                    },
-                )
-            }
-        }
-        sessionToPersist?.let { (sessionId, defaultModelKey) ->
-            persistSessionMutation(sessionId) { session ->
-                if (session.selectedModelKey == defaultModelKey) null
-                else session.copy(selectedModelKey = defaultModelKey)
-            }
+            // No default model is forced into a new draft or the reopened
+            // session: a blank selection means "scan fresh on first turn",
+            // and an existing session keeps its working (sticky) model.
+            current
         }
     }
 
@@ -1795,16 +1779,6 @@ class AetherViewModel(
             didInitializeStartupDraftSkills = true
             current.copy(draftSelectedSkillIds = selectedDefaults)
         }
-    }
-
-    private fun currentConversationModelKey(state: AetherUiState): String {
-        val options = state.providerConfigs.availableModelOptions()
-        val selectedKey = state.sessions
-            .firstOrNull { it.id == state.currentSessionId }
-            ?.selectedModelKey
-            ?: state.draftSelectedModelKey
-        return selectedKey.takeIf { key -> options.any { it.key == key } }
-            ?: resolveDefaultChatModelKey(state.settings, state.providerConfigs)
     }
 
     fun selectSession(sessionId: String) {
@@ -2100,13 +2074,7 @@ class AetherViewModel(
                 currentSessionId = sessionId,
                 draftInput = message.text,
                 draftAttachments = message.attachments.map(::normalizeDraftAttachmentForEditing),
-                draftSelectedModelKey = if (sessionId == DraftSessionId) {
-                    it.draftSelectedModelKey.ifBlank {
-                        resolveDefaultChatModelKey(it.settings, it.providerConfigs)
-                    }
-                } else {
-                    it.draftSelectedModelKey
-                },
+                draftSelectedModelKey = it.draftSelectedModelKey,
                 draftWorkspaceId = sessionId,
                 editingSessionId = sessionId,
                 editingMessageId = messageId,
@@ -2121,13 +2089,7 @@ class AetherViewModel(
             it.copy(
                 draftInput = "",
                 draftAttachments = emptyList(),
-                draftSelectedModelKey = if (it.currentSessionId == DraftSessionId) {
-                    it.draftSelectedModelKey.ifBlank {
-                        resolveDefaultChatModelKey(it.settings, it.providerConfigs)
-                    }
-                } else {
-                    it.draftSelectedModelKey
-                },
+                draftSelectedModelKey = it.draftSelectedModelKey,
                 draftSelectedSkillIds = emptyList(),
                 draftSelectedMcpServerIds = emptyList(),
                 draftAgentModeEnabled = false,
@@ -4402,9 +4364,10 @@ class AetherViewModel(
                         messages = listOf(userMessage),
                         title = "New chat",
                         hasCustomTitle = true,
-                        selectedModelKey = current.draftSelectedModelKey.ifBlank {
-                            resolveDefaultChatModelKey(current.settings, current.providerConfigs)
-                        },
+                        // Blank unless manually picked in the draft: the
+                        // first turn scans the model list fresh, and the
+                        // winner becomes this chat's working model.
+                        selectedModelKey = current.draftSelectedModelKey,
                         selectedSkillIds = current.draftSelectedSkillIds,
                         activeMcpServerIds = current.draftSelectedMcpServerIds,
                         agentModeEnabled = current.draftAgentModeEnabled,

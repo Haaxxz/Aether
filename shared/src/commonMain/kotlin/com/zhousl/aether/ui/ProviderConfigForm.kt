@@ -96,7 +96,9 @@ import com.zhousl.aether.data.PiProviderDefinition
 import com.zhousl.aether.data.PiProviderEnvironmentVariable
 import com.zhousl.aether.data.ProviderAuthMethod
 import com.zhousl.aether.data.defaultAuthMethod
+import com.zhousl.aether.data.effectiveApiKeys
 import com.zhousl.aether.data.isValidProviderId
+import com.zhousl.aether.data.parseProviderApiKeys
 import com.zhousl.aether.data.normalizeLlmUserAgent
 import com.zhousl.aether.data.sanitizeProviderId
 import com.zhousl.aether.data.sortedByPreferredModelName
@@ -374,7 +376,10 @@ class ProviderFormState constructor(
         name = name.trim().ifBlank { selectedDefinition.displayName },
         piProviderId = selectedDefinition.id,
         authMethod = authMethod,
-        apiKey = apiKey.trim(),
+        // The key field holds one API key per line (multi-key pool);
+        // apiKey stays synced with the first key for older readers.
+        apiKey = parseProviderApiKeys(apiKey).firstOrNull().orEmpty(),
+        apiKeys = parseProviderApiKeys(apiKey),
         oauthCredentialJson = oauthCredentialJson,
         providerEnvironmentVariables = providerEnvironmentVariables
             .map { variable ->
@@ -429,7 +434,7 @@ class ProviderFormState constructor(
                 piProviderId = existingConfig?.piProviderId ?: initialDefinition.id,
                 authMethodStorageValue = existingConfig?.authMethod?.storageValue
                     ?: initialDefinition.defaultAuthMethod().storageValue,
-                apiKey = existingConfig?.apiKey.orEmpty(),
+                apiKey = existingConfig?.effectiveApiKeys()?.joinToString("\n").orEmpty(),
                 oauthCredentialJson = existingConfig?.oauthCredentialJson.orEmpty(),
                 providerEnvironmentVariables = existingConfig?.providerEnvironmentVariables.orEmpty(),
                 baseUrl = existingConfig?.baseUrl ?: initialDefinition.defaultBaseUrl,
@@ -556,6 +561,12 @@ fun ProviderConfigurationForm(
                     value = state.apiKey,
                     onValueChange = { state.apiKey = it },
                     isSecret = true,
+                )
+                Text(
+                    text = stringResource(Res.string.provider_form_api_keys_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AetherOnSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
 
@@ -1582,7 +1593,7 @@ private fun providerFormStateSaver(
             name = restored[1] as String,
             piProviderId = restored[2] as String,
             authMethodStorageValue = restored[3] as String,
-            apiKey = existingConfig?.apiKey.orEmpty(),
+            apiKey = existingConfig?.effectiveApiKeys()?.joinToString("\n").orEmpty(),
             oauthCredentialJson = existingConfig?.oauthCredentialJson.orEmpty(),
             providerEnvironmentVariables = restoredEnvironmentVariables,
             baseUrl = restored[5] as String,

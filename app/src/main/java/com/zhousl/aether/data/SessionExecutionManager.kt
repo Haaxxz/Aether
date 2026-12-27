@@ -482,7 +482,8 @@ class SessionExecutionManager(
                     preview = userMessage.summaryText(),
                     hasCustomTitle = true,
                     messages = listOf(userMessage),
-                    selectedModelKey = resolveDefaultChatModelKey(settings, providerConfigs),
+                    // Blank: first run scans fresh, winner sticks.
+                    selectedModelKey = "",
                 )
             }
             selectedModelKey = updatedSession.selectedModelKey
@@ -726,8 +727,77 @@ class SessionExecutionManager(
             // success / all tried"; a positive value caps attempts. The
             // only ceiling is a hard safety bound against infinite loops.
             // A provider that errors (e.g. 401 invalid key) is marked dead
-            // for the turn — all its models share the key — and skipped.
-            var attemptSettings = request.settings
+            // for the turn — all its models share the key — and skipped,
+            // unless it holds more API keys: then the same model retries
+            // with the next key first (see ProviderKeyCooldowns).
+            // Sticky model: request.settings already starts from the
+            // session's selectedModelKey (manual pick, or the model that
+            // last replied — persisted on success below), so a follow-up
+            // question resumes that model instead of rescanning the list.
+            val turnStartSelectedModelKey = chatStateStore.state.value.sessions
+                .firstOrNull { it.id == handle.sessionId }
+                ?.selectedModelKey
+                .orEmpty()
+            val turnProviderConfigs = request.providerConfigs
+                .ifEmpty { currentProviderConfigs.value }
+            // Blank selection = new chat (or a chat whose scan never found
+            // a working model): scan fresh from the head of the candidate
+            // list, never from a previous chat's model or a global default.
+            // A non-blank selection is this chat's working model (sticky)
+            // or a manual pick, and is tried first with no scan.
+            val isFreshScan = turnStartSelectedModelKey.isBlank()
+            val freshScanHead = if (isFreshScan) {
+                autoFallbackCandidates(
+                    providerConfigs = turnProviderConfigs,
+                    currentSettings = request.settings.copy(providerConfigId = ""),
+                    triedModelKeys = emptySet(),
+                    failedProviderConfigIds = emptySet(),
+                ).firstOrNull()
+            } else {
+                null
+            }
+            var attemptSettings = withAvailableProviderKey(
+                freshScanHead?.let { request.settings.withModelOption(it) } ?: request.settings,
+                turnProviderConfigs,
+            )
+            // Model scan UI: one Status block updated in place as the scan
+            // walks the list (first turn of a session, or re-scan after the
+            // sticky model fails). Detail encodes the attempt lines behind
+            // a "__model_scan__:<state>" marker; the chat renders it as a
+            // compact 3-line fading block, tap to expand in place. With a
+            // working sticky model no scan happens and no block appears.
+            val scanAttempts = mutableListOf<String>()
+            var scanBlockId: String? = null
+            var scanFinalized = false
+            fun updateModelScanBlock(summary: String, state: String) {
+                val blockId = scanBlockId
+                    ?: handle.nextPendingBlockId("pending-model-scan").also { scanBlockId = it }
+                val scanBlock = AssistantResponseBlock.Status(
+                    id = blockId,
+                    text = summary,
+                    detail = "__model_scan__:$state\n" + scanAttempts.joinToString("\n"),
+                )
+                updateExecutionState(handle.sessionId) { current ->
+                    val existingIndex = current.pendingResponseBlocks
+                        .indexOfFirst { it.id == blockId }
+                    current.copy(
+                        pendingResponseBlocks = if (existingIndex >= 0) {
+                            current.pendingResponseBlocks.toMutableList()
+                                .apply { set(existingIndex, scanBlock) }
+                        } else {
+                            current.pendingResponseBlocks + scanBlock
+                        },
+                        pendingStatusText = "",
+                        pendingStatusDetail = "",
+                    )
+                }
+            }
+            if (isFreshScan && freshScanHead != null) {
+                updateModelScanBlock(
+                    summary = "Scanning models — trying ${freshScanHead.modelId}",
+                    state = "scanning",
+                )
+            }
             val triedModelKeys = mutableSetOf<String>()
             val failedProviderConfigIds = mutableSetOf<String>()
             var fallbackAttempt = 0
@@ -887,47 +957,114 @@ class SessionExecutionManager(
                 // visible text or tool use stop switching.
                 if (failure == null || handle.pauseRequested ||
                     failure is CancellationException || visibleTextCommitted ||
-                    toolEventSeen || fallbackAttempt + 1 >= maxFallbackAttempts
+                    toolEventSeen
                 ) {
                     break
                 }
                 val errorText = failure.message.orEmpty()
                 val errorCode = Regex("""\b(401|403|404|408|409|422|429|5\d\d)\b""")
                     .find(errorText)?.value
-                val isAuthError = errorCode == "401" || errorCode == "403" ||
-                    errorText.contains("invalid_api_key", ignoreCase = true) ||
-                    errorText.contains("Invalid API key", ignoreCase = true) ||
-                    errorText.contains("authentication", ignoreCase = true)
-                if (isAuthError) {
-                    // Dead key/lane: every model on this provider would
-                    // fail the same way, skip the whole provider.
+                val keyFailure = classifyProviderKeyFailure(errorText)
+                if (keyFailure != null &&
+                    attemptSettings.providerAuthMethod == ProviderAuthMethod.ApiKey &&
+                    attemptSettings.apiKey.isNotBlank()
+                ) {
+                    // Per-key failure (auth / rate limit): park this key
+                    // and retry the SAME model with the provider's next
+                    // key before switching models. Only when the whole
+                    // pool is exhausted is the provider dead for the turn.
+                    ProviderKeyCooldowns.markCooldown(
+                        providerConfigId = attemptSettings.providerConfigId,
+                        apiKey = attemptSettings.apiKey,
+                        durationMillis = keyFailure.cooldownMillis,
+                    )
+                    val attemptConfig = turnProviderConfigs
+                        .firstOrNull { it.id == attemptSettings.providerConfigId }
+                    val nextKey = attemptConfig
+                        ?.let { ProviderKeyCooldowns.firstAvailableKey(it) }
+                        ?.takeIf { it != attemptSettings.apiKey }
+                    if (attemptConfig != null && nextKey != null) {
+                        val keyPool = attemptConfig.effectiveApiKeys()
+                        val failedKeyIndex = keyPool.indexOf(attemptSettings.apiKey)
+                        diagnosticLogger.event(
+                            category = "session",
+                            event = "turn_provider_key_rotation",
+                            sessionId = handle.sessionId,
+                            turnId = turnId,
+                            details = mapOf(
+                                "model" to attemptSettings.modelId,
+                                "provider" to attemptConfig.name,
+                                "failed_key_index" to failedKeyIndex,
+                                "key_count" to keyPool.size,
+                                "error" to errorText,
+                            ),
+                        )
+                        scanAttempts += "✗ ${attemptSettings.modelId} · ${attemptConfig.name} · " +
+                            "key ${failedKeyIndex + 1}/${keyPool.size} " +
+                            (if (keyFailure.isAuthError) "rejected" else "limit hit") +
+                            (errorCode?.let { " ($it)" } ?: "")
+                        updateModelScanBlock(
+                            summary = "Scanning models — ${attemptSettings.modelId}, " +
+                                "trying key ${keyPool.indexOf(nextKey) + 1}/${keyPool.size}",
+                            state = "scanning",
+                        )
+                        attemptSettings = attemptSettings.copy(apiKey = nextKey)
+                        continue
+                    }
+                    failedProviderConfigIds += attemptSettings.providerConfigId
+                } else if (keyFailure?.isAuthError == true) {
+                    // Dead key/lane with no key pool to rotate through:
+                    // every model on this provider would fail the same
+                    // way, skip the whole provider.
                     failedProviderConfigIds += attemptSettings.providerConfigId
                 }
+                val failedProviderName = turnProviderConfigs
+                    .firstOrNull { it.id == attemptSettings.providerConfigId }
+                    ?.name
+                    ?: attemptSettings.piProviderId
+                val failedAttemptLine = "✗ ${attemptSettings.modelId} · $failedProviderName · " +
+                    "failed" + (errorCode?.let { " ($it)" } ?: "") +
+                    errorText
+                        .replace(attemptSettings.apiKey.ifBlank { "\u0000" }, "•••")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                        .take(120)
+                        .takeIf(String::isNotBlank)
+                        ?.let { " — $it" }
+                        .orEmpty()
+                if (fallbackAttempt + 1 >= maxFallbackAttempts) {
+                    if (scanAttempts.isNotEmpty() || isFreshScan) {
+                        scanAttempts += failedAttemptLine
+                        scanFinalized = true
+                        updateModelScanBlock(
+                            summary = "All models failed after ${triedModelKeys.size} attempts",
+                            state = "failed",
+                        )
+                    }
+                    break
+                }
                 val candidate = autoFallbackCandidates(
-                    providerConfigs = request.providerConfigs.ifEmpty { currentProviderConfigs.value },
+                    providerConfigs = turnProviderConfigs,
                     currentSettings = attemptSettings,
                     triedModelKeys = triedModelKeys,
                     failedProviderConfigIds = failedProviderConfigIds,
                 ).firstOrNull()
                 if (candidate == null) {
                     // All enabled candidates exhausted: only now fail.
-                    updateExecutionState(handle.sessionId) { current ->
-                        current.copy(
-                            pendingResponseBlocks = current.pendingResponseBlocks +
-                                AssistantResponseBlock.Status(
-                                    id = handle.nextPendingBlockId("pending-status"),
-                                    text = "All models failed after ${triedModelKeys.size} attempts",
-                                    detail = errorText.take(200),
-                                ),
-                            pendingStatusText = "",
-                            pendingStatusDetail = "",
-                        )
-                    }
+                    scanAttempts += failedAttemptLine
+                    scanFinalized = true
+                    updateModelScanBlock(
+                        summary = "All models failed after ${triedModelKeys.size} attempts",
+                        state = "failed",
+                    )
                     break
                 }
                 fallbackAttempt += 1
                 val failedLabel = attemptSettings.modelId
-                attemptSettings = attemptSettings.withModelOption(candidate)
+                attemptSettings = withAvailableProviderKey(
+                    attemptSettings.withModelOption(candidate),
+                    turnProviderConfigs,
+                )
                 diagnosticLogger.event(
                     category = "session",
                     event = "turn_model_auto_fallback",
@@ -941,20 +1078,11 @@ class SessionExecutionManager(
                         "error" to errorText,
                     ),
                 )
-                updateExecutionState(handle.sessionId) { current ->
-                    current.copy(
-                        pendingResponseBlocks = current.pendingResponseBlocks +
-                            AssistantResponseBlock.Status(
-                                id = handle.nextPendingBlockId("pending-status"),
-                                text = "Model $failedLabel failed" +
-                                    (errorCode?.let { " ($it)" } ?: "") +
-                                    ", trying ${candidate.modelId}",
-                                detail = candidate.providerName,
-                            ),
-                        pendingStatusText = "",
-                        pendingStatusDetail = "",
-                    )
-                }
+                scanAttempts += failedAttemptLine
+                updateModelScanBlock(
+                    summary = "Scanning models — trying ${candidate.modelId}",
+                    state = "scanning",
+                )
             }
             diagnosticLogger.event(
                 category = "session",
@@ -966,10 +1094,43 @@ class SessionExecutionManager(
                     "error" to (result.exceptionOrNull()?.message ?: ""),
                 ),
             )
+            if ((scanAttempts.isNotEmpty() || (isFreshScan && freshScanHead != null)) &&
+                !scanFinalized
+            ) {
+                if (result.isSuccess) {
+                    val winnerProviderName = turnProviderConfigs
+                        .firstOrNull { it.id == attemptSettings.providerConfigId }
+                        ?.name
+                        ?: attemptSettings.piProviderId
+                    scanAttempts += "✓ ${attemptSettings.modelId} · $winnerProviderName · replied"
+                    updateModelScanBlock(
+                        summary = "Model scan — ${attemptSettings.modelId} " +
+                            "(${triedModelKeys.size} models tried)",
+                        state = "done",
+                    )
+                } else {
+                    updateModelScanBlock(
+                        summary = "Model scan stopped after ${triedModelKeys.size} attempts",
+                        state = "failed",
+                    )
+                }
+                scanFinalized = true
+            }
             if (handle.pauseRequested) {
                 return finalizePausedTurn(
                     handle = handle,
                     snapshot = _executionStates.value[handle.sessionId] ?: SessionExecutionState(sessionId = handle.sessionId),
+                )
+            }
+            if (result.isSuccess) {
+                // Sticky model: the model that just replied becomes this
+                // session's selected model (persisted with the session),
+                // so the next question resumes it directly. A manual pick
+                // made during the turn is left untouched.
+                persistStickyModel(
+                    sessionId = handle.sessionId,
+                    winnerSettings = attemptSettings,
+                    turnStartSelectedModelKey = turnStartSelectedModelKey,
                 )
             }
 
@@ -1183,6 +1344,55 @@ class SessionExecutionManager(
         )
         request?.let { handle.replaceRetainedMessages(it.requestMessages) }
         return request
+    }
+
+    /**
+     * Points [settings] at the first non-cooling key of its provider config.
+     * If every key is cooling down the settings are returned unchanged, so
+     * the sticky/manual model still gets one real attempt before fallback.
+     */
+    private fun withAvailableProviderKey(
+        settings: AppSettings,
+        providerConfigs: List<LlmProviderConfig>,
+    ): AppSettings {
+        if (settings.providerAuthMethod != ProviderAuthMethod.ApiKey) return settings
+        val config = providerConfigs.firstOrNull { it.id == settings.providerConfigId }
+            ?: return settings
+        if (config.effectiveApiKeys().size <= 1) return settings
+        val availableKey = ProviderKeyCooldowns.firstAvailableKey(config) ?: return settings
+        return if (availableKey == settings.apiKey) settings else settings.copy(apiKey = availableKey)
+    }
+
+    /**
+     * Persists the winning model as the session's selectedModelKey — the
+     * same field a manual pick writes and turn requests resolve from — so
+     * it survives restart (Room via ChatRepository) and the next turn in
+     * this chat starts with it. Skipped if the selection changed during
+     * the turn (manual pick wins).
+     */
+    private fun persistStickyModel(
+        sessionId: String,
+        winnerSettings: AppSettings,
+        turnStartSelectedModelKey: String,
+    ) {
+        if (winnerSettings.providerConfigId.isBlank() || winnerSettings.modelId.isBlank()) return
+        val winnerKey = buildModelOptionKey(
+            winnerSettings.providerConfigId,
+            winnerSettings.modelId,
+        )
+        chatStateStore.update { persisted ->
+            val sessionIndex = persisted.sessions.indexOfFirst { it.id == sessionId }
+            if (sessionIndex < 0) return@update persisted
+            val session = persisted.sessions[sessionIndex]
+            if (session.selectedModelKey != turnStartSelectedModelKey ||
+                session.selectedModelKey == winnerKey
+            ) {
+                return@update persisted
+            }
+            val updatedSessions = persisted.sessions.toMutableList()
+            updatedSessions[sessionIndex] = session.copy(selectedModelKey = winnerKey)
+            persisted.copy(sessions = updatedSessions)
+        }
     }
 
     private fun updateSessionSelections(

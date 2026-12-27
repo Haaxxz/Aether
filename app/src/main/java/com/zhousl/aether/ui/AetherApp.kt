@@ -121,12 +121,10 @@ import com.zhousl.aether.data.AetherWebsiteUrl
 import com.zhousl.aether.data.AgentModeAuthorizationMethod
 import com.zhousl.aether.data.AppLanguage
 import com.zhousl.aether.data.AppSettings
-import com.zhousl.aether.data.AutomaticModelPurpose
 import com.zhousl.aether.data.ProviderModelOption
 import com.zhousl.aether.data.PiExtensionUiRequest
 import com.zhousl.aether.data.availableModelOptions
 import com.zhousl.aether.data.isOnboardingComplete
-import com.zhousl.aether.data.resolveAutomaticModelKey
 import com.zhousl.aether.data.LocalRuntimeId
 import com.zhousl.aether.platform.LocalReduceMotion
 import com.zhousl.aether.mod.AetherNativeModState
@@ -1645,8 +1643,10 @@ private fun resolveConversationModelKey(
     val preferredKey = session?.selectedModelKey
         ?.takeIf { key -> options.any { it.key == key } }
         ?: draftSelectedModelKey.takeIf { key -> options.any { it.key == key } }
-        ?: defaultChatModelKey.takeIf { key -> options.any { it.key == key } }
-    return preferredKey ?: options.resolveAutomaticModelKey(AutomaticModelPurpose.Chat)
+    // Blank selection = new chat: first turn scans fresh from the head of
+    // the model list, so the header shows that scan-start model rather
+    // than a previous chat's model or the global default.
+    return preferredKey ?: options.firstOrNull()?.key.orEmpty()
 }
 
 private fun openAppPermissionSettings(

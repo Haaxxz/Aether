@@ -82,7 +82,7 @@ class SharedAppDataManager(
         val imported = decodeSharedAppDataArchive(value)
         val previous = readArchive()
         return try {
-            applyArchive(imported)
+            applyArchive(imported, mergeImportedProviders = true)
         } catch (error: Throwable) {
             withContext(NonCancellable) { runCatching { applyArchive(previous) } }
             throw error
@@ -121,20 +121,33 @@ class SharedAppDataManager(
         )
     }
 
-    private suspend fun applyArchive(archive: SharedAppDataArchive): SharedAppDataRestoreResult {
+    private suspend fun applyArchive(
+        archive: SharedAppDataArchive,
+        mergeImportedProviders: Boolean = false,
+    ): SharedAppDataRestoreResult {
         val decoded = validateSharedAppDataArchive(archive)
+        // Import only (never the rollback snapshot): same-base-URL configs
+        // that differ only by key/models merge into one multi-key provider.
+        val mergedProviders = if (mergeImportedProviders) {
+            mergeSameBaseUrlProviderConfigs(decoded.providerConfigs)
+        } else {
+            MergedProviderConfigs(decoded.providerConfigs, emptyMap())
+        }
+        val providerConfigIdRemap = mergedProviders.providerConfigIdRemap
         val installedSkills = skillManager.replaceBundles(archive.skillBundles)
         archive.extensionArchive?.let { extensionArchiveManager.restore(it) }
         val enabledSkillIds = installedSkills
             .filter(SharedInstalledSkill::isEnabled)
             .map(SharedInstalledSkill::id)
             .toSet()
+        val activeProviderConfigId = providerConfigIdRemap[decoded.activeProviderConfigId]
+            ?: decoded.activeProviderConfigId
         val settings = archive.settings.copy(
-            providerConfigId = decoded.activeProviderConfigId,
-        )
+            providerConfigId = activeProviderConfigId,
+        ).withRemappedProviderConfigIds(providerConfigIdRemap)
         val persisted = SharedPersistedSettings(
-            providerConfigs = decoded.providerConfigs,
-            activeProviderConfigId = decoded.activeProviderConfigId,
+            providerConfigs = mergedProviders.configs,
+            activeProviderConfigId = activeProviderConfigId,
             onboardingCompletedVersion = settings.onboardingCompletedVersion,
             appSettings = settings,
         )
@@ -145,6 +158,10 @@ class SharedAppDataManager(
                 selectedSkillIds = session.selectedSkillIds.filter(enabledSkillIds::contains),
                 activeSkills = emptyList(),
                 activeMcpServerIds = emptyList(),
+                selectedModelKey = remapModelOptionKey(
+                    session.selectedModelKey,
+                    providerConfigIdRemap,
+                ),
             )
         }
         val currentSessionId = resolveSharedCurrentSessionId(

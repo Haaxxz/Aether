@@ -87,6 +87,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -341,6 +342,10 @@ fun ReconnectingStatusCard(
     isRunning: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    if (detail.startsWith(ModelScanDetailMarker)) {
+        ModelScanStatusCard(text = text, detail = detail, modifier = modifier)
+        return
+    }
     var expanded by rememberSaveable(text, detail) { mutableStateOf(false) }
     LaunchedEffect(detail) {
         if (detail.isBlank()) {
@@ -390,6 +395,141 @@ fun ReconnectingStatusCard(
                 label = text,
                 content = remember(detail) { highlightToolResult(detail) },
             )
+        }
+    }
+}
+
+internal const val ModelScanDetailMarker = "__model_scan__:"
+
+/**
+ * Inline model-scan progress, same in-place expand pattern as tool groups
+ * ([ToolInvocationList] / AgentWorkSummaryDisclosure): collapsed shows the
+ * latest 3 attempts with older lines fading, the newest line fading in at
+ * the bottom as the scan progresses; tapping expands the full attempt list
+ * in the same chat window — no popup or sheet.
+ */
+@Composable
+fun ModelScanStatusCard(
+    text: String,
+    detail: String,
+    modifier: Modifier = Modifier,
+) {
+    val lines = detail.lines()
+    val state = lines.firstOrNull()
+        ?.removePrefix(ModelScanDetailMarker)
+        ?.trim()
+        .orEmpty()
+    val attempts = lines.drop(1).filter(String::isNotBlank)
+    val isScanning = state == "scanning"
+    var expanded by rememberSaveable(text, attempts.size) { mutableStateOf(false) }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = tween(durationMillis = ToolTransitionDurationMillis, easing = ToolTransitionEasing),
+        label = "model_scan_arrow_rotation",
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = tween(durationMillis = ToolTransitionDurationMillis, easing = ToolTransitionEasing),
+            )
+            .noRippleClickable { expanded = !expanded }
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isScanning) {
+                ShimmerStatusText(
+                    text = text,
+                    modifier = Modifier.weight(1f),
+                    travelDurationMillis = 2600,
+                    pauseDurationMillis = 1000,
+                )
+            } else {
+                Text(
+                    text = text,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AetherOnSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
+                contentDescription = if (expanded) "Collapse model scan" else "Expand model scan",
+                tint = AetherOnSurfaceVariant,
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer { rotationZ = arrowRotation },
+            )
+        }
+
+        // Collapsed: latest 3 attempts, older lines faded. Expanded: all.
+        val visibleAttempts = if (expanded) attempts else attempts.takeLast(3)
+        val firstVisibleIndex = attempts.size - visibleAttempts.size
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            visibleAttempts.forEachIndexed { offset, attempt ->
+                val attemptIndex = firstVisibleIndex + offset
+                val ageFromLatest = attempts.lastIndex - attemptIndex
+                val lineAlpha = when {
+                    expanded -> 1f
+                    ageFromLatest == 0 -> 1f
+                    ageFromLatest == 1 -> 0.62f
+                    else -> 0.34f
+                }
+                key(attemptIndex, attempt) {
+                    var lineVisible by rememberSaveable(attemptIndex, attempt) {
+                        mutableStateOf(false)
+                    }
+                    LaunchedEffect(attemptIndex, attempt) { lineVisible = true }
+                    AnimatedVisibility(
+                        visible = lineVisible,
+                        enter = expandVertically(
+                            animationSpec = tween(
+                                durationMillis = ToolTransitionDurationMillis,
+                                easing = ToolTransitionEasing,
+                            ),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(
+                            animationSpec = tween(
+                                durationMillis = ToolTransitionDurationMillis - 90,
+                                delayMillis = 30,
+                                easing = ToolTransitionEasing,
+                            ),
+                        ),
+                        exit = shrinkVertically(
+                            animationSpec = tween(durationMillis = 240, easing = FastOutLinearInEasing),
+                            shrinkTowards = Alignment.Top,
+                        ) + fadeOut(
+                            animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing),
+                        ),
+                    ) {
+                        Text(
+                            text = attempt,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AetherOnSurfaceVariant.copy(alpha = lineAlpha),
+                            maxLines = if (expanded) Int.MAX_VALUE else 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (!expanded && attempts.size > 3) {
+                Text(
+                    text = "+${attempts.size - 3} earlier attempts — tap to expand",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AetherOnSurfaceVariant.copy(alpha = 0.5f),
+                )
+            }
         }
     }
 }

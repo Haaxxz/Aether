@@ -400,12 +400,29 @@ data class LlmProviderConfig(
     val isEnabled: Boolean = true,
     val createdAtMillis: Long = platformCurrentTimeMillis(),
     val updatedAtMillis: Long = createdAtMillis,
+    /**
+     * All API keys for this provider (same base URL, possibly several
+     * accounts). Empty for configs created before multi-key support, in
+     * which case [apiKey] is the only key. When non-empty, [apiKey] is kept
+     * in sync with the first entry for older readers/importers.
+     */
+    val apiKeys: List<String> = emptyList(),
 )
+
+/** Effective key pool: [LlmProviderConfig.apiKeys] if set, else the legacy single key. */
+fun LlmProviderConfig.effectiveApiKeys(): List<String> {
+    val keys = apiKeys.map(String::trim).filter(String::isNotEmpty).distinct()
+    return keys.ifEmpty { listOf(apiKey.trim()).filter(String::isNotEmpty) }
+}
+
+/** Parses the provider form's one-key-per-line text into a key pool. */
+fun parseProviderApiKeys(value: String): List<String> =
+    value.lines().map(String::trim).filter(String::isNotEmpty).distinct()
 
 fun LlmProviderConfig.isSharedProviderSetupValid(): Boolean = isProviderSetupValid(
     piProviderId = piProviderId,
     authMethod = authMethod,
-    apiKey = apiKey,
+    apiKey = effectiveApiKeys().firstOrNull().orEmpty(),
     baseUrl = baseUrl,
     oauthCredentialJson = oauthCredentialJson,
 )
@@ -417,7 +434,8 @@ fun LlmProviderConfig.toJsonObject(): JsonObject = JsonObject(
         "name" to JsonPrimitive(name),
         "piProviderId" to JsonPrimitive(piProviderId),
         "authMethod" to JsonPrimitive(authMethod.storageValue),
-        "apiKey" to JsonPrimitive(apiKey),
+        "apiKey" to JsonPrimitive(effectiveApiKeys().firstOrNull() ?: apiKey),
+        "apiKeys" to effectiveApiKeys().toStringJsonArray(),
         "oauthCredentialJson" to JsonPrimitive(oauthCredentialJson),
         "providerEnvironmentVariables" to providerEnvironmentVariables.toEnvironmentJsonArray(),
         "baseUrl" to JsonPrimitive(baseUrl),
@@ -485,6 +503,10 @@ fun parseProviderConfigs(rawValue: String): List<LlmProviderConfig> {
                 val inferredProviderId = providerName
                     .sanitizeProviderId()
                     .ifBlank { "${providerDefinition.id.sanitizeProviderId()}_${index + 1}" }
+                // Legacy files carry only "apiKey"; newer ones also carry
+                // the "apiKeys" pool. Either shape must import cleanly.
+                val parsedApiKeys = json.array("apiKeys").toStringListSafe()
+                val parsedApiKey = parsedApiKeys.firstOrNull() ?: json.string("apiKey")
                 add(
                     LlmProviderConfig(
                         id = json.string("id").trim().ifBlank { platformRandomUuid() },
@@ -495,7 +517,7 @@ fun parseProviderConfigs(rawValue: String): List<LlmProviderConfig> {
                             json.string("authMethod"),
                             providerDefinition.defaultAuthMethod(),
                         ),
-                        apiKey = json.string("apiKey"),
+                        apiKey = parsedApiKey,
                         oauthCredentialJson = json.string("oauthCredentialJson"),
                         providerEnvironmentVariables = parseProviderEnvironmentVariables(
                             json.array("providerEnvironmentVariables"),
@@ -526,6 +548,7 @@ fun parseProviderConfigs(rawValue: String): List<LlmProviderConfig> {
                         },
                         createdAtMillis = json.long("createdAtMillis", platformCurrentTimeMillis()),
                         updatedAtMillis = json.long("updatedAtMillis", platformCurrentTimeMillis()),
+                        apiKeys = parsedApiKeys,
                     )
                 )
             }
@@ -660,6 +683,8 @@ data class ProviderModelOption(
     val developerRoleUnsupported: Boolean,
     val fullLabel: String,
     val chatLabel: String,
+    /** Full key pool of the owning provider config; [apiKey] is its first key. */
+    val apiKeys: List<String> = emptyList(),
 )
 
 enum class AutomaticModelPurpose {
@@ -702,7 +727,7 @@ fun List<LlmProviderConfig>.availableModelOptions(
                 providerName = providerName,
                 piProviderId = config.piProviderId,
                 authMethod = config.authMethod,
-                apiKey = config.apiKey,
+                apiKey = config.effectiveApiKeys().firstOrNull().orEmpty(),
                 oauthCredentialJson = config.oauthCredentialJson,
                 providerEnvironmentVariables = config.providerEnvironmentVariables,
                 baseUrl = config.baseUrl.trim(),
@@ -714,6 +739,7 @@ fun List<LlmProviderConfig>.availableModelOptions(
                 developerRoleUnsupported = config.developerRoleUnsupported,
                 fullLabel = fullLabel,
                 chatLabel = if ((modelCounts[normalizedModelId] ?: 0) > 1) fullLabel else normalizedModelId,
+                apiKeys = config.effectiveApiKeys(),
             )
         }
     }.sortedWith(
@@ -815,6 +841,100 @@ fun automaticModelPriority(
             else -> null
         }
     }
+}
+
+data class MergedProviderConfigs(
+    val configs: List<LlmProviderConfig>,
+    /** Merged-away provider config id -> surviving provider config id. */
+    val providerConfigIdRemap: Map<String, String>,
+)
+
+/**
+ * Import-time consolidation: configs that differ only by API key and model
+ * lists — same Pi provider, same base URL, same auth/headers/flags — merge
+ * into one provider holding every key, like a router's key pool. Anything
+ * that could change request behaviour (headers, env vars, OAuth, service
+ * tier, compatibility flags) keeps configs separate. The first config of a
+ * group survives (its id/name/providerId); callers remap stored model keys
+ * with [remapModelOptionKey] / [withRemappedProviderConfigIds].
+ */
+fun mergeSameBaseUrlProviderConfigs(
+    configs: List<LlmProviderConfig>,
+): MergedProviderConfigs {
+    fun groupKey(config: LlmProviderConfig): String? {
+        if (config.authMethod != ProviderAuthMethod.ApiKey) return null
+        if (config.oauthCredentialJson.isNotBlank()) return null
+        if (config.piProviderId.isBlank()) return null
+        return listOf(
+            config.piProviderId.trim(),
+            config.baseUrl.trim().trimEnd('/'),
+            config.userAgent.trim(),
+            config.serviceTier.trim(),
+            config.compatibilityMode.toString(),
+            config.developerRoleUnsupported.toString(),
+            config.customHeaders.joinToString("\n") { "${it.name}=${it.value}" },
+            config.providerEnvironmentVariables.joinToString("\n") { "${it.name}=${it.value}" },
+        ).joinToString("\u0000")
+    }
+
+    val remap = mutableMapOf<String, String>()
+    val merged = mutableListOf<LlmProviderConfig>()
+    val survivorIndexByGroup = mutableMapOf<String, Int>()
+    for (config in configs) {
+        val key = groupKey(config)
+        val survivorIndex = key?.let(survivorIndexByGroup::get)
+        if (key == null || survivorIndex == null) {
+            if (key != null) survivorIndexByGroup[key] = merged.size
+            merged += config
+            continue
+        }
+        val survivor = merged[survivorIndex]
+        val keys = (survivor.effectiveApiKeys() + config.effectiveApiKeys()).distinct()
+        val manualModelIds = normalizeStringList(survivor.manualModelIds + config.manualModelIds)
+        val cachedModels = normalizeStringList(survivor.cachedModels + config.cachedModels)
+        val enabledModelIds = normalizeStringList(survivor.enabledModelIds + config.enabledModelIds)
+            .filter { it in cachedModels || it in manualModelIds }
+        merged[survivorIndex] = survivor.copy(
+            apiKey = keys.firstOrNull().orEmpty(),
+            apiKeys = keys,
+            modelId = survivor.modelId.takeIf(String::isNotBlank)
+                ?: config.modelId.takeIf(String::isNotBlank)
+                ?: enabledModelIds.firstOrNull().orEmpty(),
+            manualModelIds = manualModelIds,
+            cachedModels = cachedModels,
+            enabledModelIds = enabledModelIds,
+            isEnabled = survivor.isEnabled || config.isEnabled,
+            createdAtMillis = minOf(survivor.createdAtMillis, config.createdAtMillis),
+            updatedAtMillis = maxOf(survivor.updatedAtMillis, config.updatedAtMillis),
+        )
+        if (config.id != survivor.id) remap[config.id] = survivor.id
+    }
+    return MergedProviderConfigs(configs = merged, providerConfigIdRemap = remap)
+}
+
+/** Rewrites the provider-config-id half of a `configId::modelId` key after a merge. */
+fun remapModelOptionKey(
+    modelKey: String,
+    providerConfigIdRemap: Map<String, String>,
+): String {
+    if (providerConfigIdRemap.isEmpty() || "::" !in modelKey) return modelKey
+    val configId = modelKey.substringBefore("::")
+    val survivorId = providerConfigIdRemap[configId] ?: return modelKey
+    return buildModelOptionKey(survivorId, modelKey.substringAfter("::"))
+}
+
+fun AppSettings.withRemappedProviderConfigIds(
+    providerConfigIdRemap: Map<String, String>,
+): AppSettings {
+    if (providerConfigIdRemap.isEmpty()) return this
+    return copy(
+        providerConfigId = providerConfigIdRemap[providerConfigId] ?: providerConfigId,
+        defaultChatModelKey = remapModelOptionKey(defaultChatModelKey, providerConfigIdRemap),
+        defaultTitleModelKey = remapModelOptionKey(defaultTitleModelKey, providerConfigIdRemap),
+        defaultSummarizingModelKey = remapModelOptionKey(defaultSummarizingModelKey, providerConfigIdRemap),
+        defaultNamingModelKey = remapModelOptionKey(defaultNamingModelKey, providerConfigIdRemap),
+        defaultCompactingModelKey = remapModelOptionKey(defaultCompactingModelKey, providerConfigIdRemap),
+    )
 }
 
 private fun JsonObject.string(name: String): String =

@@ -502,6 +502,7 @@
     <string name="provider_form_environment_value">Value</string>
     <string name="provider_form_remove_environment">Remove provider environment variable</string>
     <string name="provider_form_api_key">API Key</string>
+    <string name="provider_form_api_keys_hint">One API key per line. Keys rotate automatically when one hits a limit or is rejected.</string>
     <string name="provider_form_base_url">Base URL</string>
     <string name="provider_form_manual_model_ids">Manual model IDs</string>
     <string name="provider_form_user_agent">User-Agent</string>
