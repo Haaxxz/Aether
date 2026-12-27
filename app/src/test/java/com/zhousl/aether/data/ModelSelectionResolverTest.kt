@@ -326,6 +326,68 @@ class ModelSelectionResolverTest {
         assertEquals("compact-model", resolved.modelId)
     }
 
+    @Test
+    fun auxiliaryAutoSelectSkipsKnown402AndPrefersFreeAllowance() {
+        ModelAllowanceHealth.clear()
+        val inferway = providerConfig(
+            id = "inferway",
+            providerId = "inferway_ai",
+            baseUrl = "https://api.inferway.ai/v1",
+            modelId = "moonshotai/kimi-k3.1-pro-uncensored",
+        ).copy(
+            cachedModels = listOf(
+                "moonshotai/kimi-k3.1-pro-uncensored",
+                "qwen/qwen4-35b-a3b-uncensored",
+            ),
+            enabledModelIds = listOf(
+                "moonshotai/kimi-k3.1-pro-uncensored",
+                "qwen/qwen4-35b-a3b-uncensored",
+            ),
+        )
+        val options = listOf(inferway).availableModelOptions()
+        val kimi = options.first { "kimi" in it.modelId }
+        ModelAllowanceHealth.recordFailure(kimi, "402 payment_required")
+
+        val candidates = auxiliaryModelCandidates(
+            AppSettings(), listOf(inferway), AutomaticModelPurpose.Title,
+            buildModelOptionKey(inferway.id, kimi.modelId),
+        )
+        // Manual 402 does not head the queue; free Qwen does.
+        assertEquals("qwen/qwen4-35b-a3b-uncensored", candidates.first().modelId)
+        ModelAllowanceHealth.clear()
+    }
+
+    @Test
+    fun auxiliaryAutoSelectRepairsMissingDefaultAndSticksToWinner() {
+        ModelAllowanceHealth.clear()
+        val kitani = providerConfig(
+            id = "kitani",
+            providerId = "kitani_1",
+            baseUrl = "https://api.kitani.ai/v1",
+            modelId = "qwen/qwen4-35b-a3b-abliterated",
+        )
+        // Imported default points at a filtered-out model.
+        val resolved = resolveDefaultCompactingModelKey(
+            AppSettings(
+                defaultCompactingModelKey =
+                    buildModelOptionKey(kitani.id, "openai/gpt-oss-20b"),
+            ),
+            listOf(kitani),
+        )
+        assertEquals(
+            buildModelOptionKey(kitani.id, kitani.modelId), resolved,
+        )
+        val option = listOf(kitani).availableModelOptions().first()
+        ModelAllowanceHealth.recordSuccess(
+            option, AutomaticModelPurpose.Compacting,
+        )
+        assertEquals(
+            option.key,
+            ModelAllowanceHealth.stickyWinnerKey(AutomaticModelPurpose.Compacting),
+        )
+        ModelAllowanceHealth.clear()
+    }
+
     private fun providerConfig(
         id: String,
         providerId: String,

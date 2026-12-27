@@ -37,13 +37,10 @@ fun resolveDefaultTitleModelKey(
     providerConfigs: List<LlmProviderConfig>,
 ): String {
     if (settings.defaultTitleModelKey == DisabledAuxiliaryModelKey) return DisabledAuxiliaryModelKey
-    val options = providerConfigs.availableModelOptions()
-    return resolveStoredOrAutomaticModelKey(
-        modelKey = settings.defaultTitleModelKey,
-        options = options,
-        purpose = AutomaticModelPurpose.Title,
-        fallbackPurpose = AutomaticModelPurpose.Chat,
-    )
+    return auxiliaryModelCandidates(
+        settings, providerConfigs, AutomaticModelPurpose.Title,
+        settings.defaultTitleModelKey,
+    ).firstOrNull()?.key.orEmpty()
 }
 
 fun resolveDefaultNamingModelKey(
@@ -51,13 +48,10 @@ fun resolveDefaultNamingModelKey(
     providerConfigs: List<LlmProviderConfig>,
 ): String {
     if (settings.defaultNamingModelKey == DisabledAuxiliaryModelKey) return DisabledAuxiliaryModelKey
-    val options = providerConfigs.availableModelOptions()
-    return resolveStoredOrAutomaticModelKey(
-        modelKey = settings.defaultNamingModelKey,
-        options = options,
-        purpose = AutomaticModelPurpose.Naming,
-        fallbackPurpose = AutomaticModelPurpose.Chat,
-    )
+    return auxiliaryModelCandidates(
+        settings, providerConfigs, AutomaticModelPurpose.Naming,
+        settings.defaultNamingModelKey,
+    ).firstOrNull()?.key.orEmpty()
 }
 
 /** Resolves the model used to name a new conversation, honoring a configured naming model first. */
@@ -74,13 +68,23 @@ fun resolveDefaultCompactingModelKey(
     settings: AppSettings,
     providerConfigs: List<LlmProviderConfig>,
 ): String {
-    val options = providerConfigs.availableModelOptions()
-    return resolveStoredOrAutomaticModelKey(
-        modelKey = settings.defaultCompactingModelKey,
-        options = options,
-        purpose = AutomaticModelPurpose.Compacting,
-        fallbackPurpose = AutomaticModelPurpose.Chat,
-    )
+    return auxiliaryModelCandidates(
+        settings, providerConfigs, AutomaticModelPurpose.Compacting,
+        settings.defaultCompactingModelKey,
+    ).firstOrNull()?.key.orEmpty()
+}
+
+fun resolveDefaultSummarizingModelKey(
+    settings: AppSettings,
+    providerConfigs: List<LlmProviderConfig>,
+): String {
+    if (settings.defaultSummarizingModelKey == DisabledAuxiliaryModelKey) {
+        return DisabledAuxiliaryModelKey
+    }
+    return auxiliaryModelCandidates(
+        settings, providerConfigs, AutomaticModelPurpose.Summarizing,
+        settings.defaultSummarizingModelKey,
+    ).firstOrNull()?.key.orEmpty()
 }
 
 fun resolveDefaultCompactingModelSettings(
@@ -153,6 +157,17 @@ fun autoFallbackCandidates(
         .filter { option ->
             val config = configsById[option.providerConfigId]
             config == null || !ProviderKeyCooldowns.allKeysCoolingDown(config)
+        }
+        // Known-402 (paid, no balance) never heads the scan queue again
+        // during its skip window; it stays reachable at the tail only
+        // when nothing else exists.
+        .let { candidates ->
+            val healthy = candidates.filterNot {
+                ModelAllowanceHealth.isSkipped(it) &&
+                    ModelAllowanceHealth.failureOf(it) ==
+                    ModelAllowanceFailure.PaymentRequired
+            }
+            healthy.ifEmpty { candidates }
         }
     val byProvider = options.groupBy { it.providerConfigId }
     val providerOrder = byProvider.keys.sortedBy {

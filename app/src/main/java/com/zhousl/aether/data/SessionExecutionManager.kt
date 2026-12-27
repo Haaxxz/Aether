@@ -986,6 +986,28 @@ class SessionExecutionManager(
                 // timeouts, empty/error streams, provider exceptions.
                 // Only user pause/cancellation and already-committed
                 // visible text or tool use stop switching.
+                // Feed provider-key-allowance health: a chat 402 marks
+                // that provider+model paid-without-balance so background
+                // auto-select (and future scans) skip it; a success
+                // clears any skip and proves the lane.
+                turnProviderConfigs.availableModelOptions()
+                    .firstOrNull {
+                        it.providerConfigId == attemptSettings.providerConfigId &&
+                            it.modelId == attemptSettings.modelId
+                    }
+                    ?.let { attemptedOption ->
+                        if (failure == null) {
+                            ModelAllowanceHealth.recordSuccess(
+                                attemptedOption, AutomaticModelPurpose.Chat,
+                            )
+                        } else if (failure !is CancellationException &&
+                            !handle.pauseRequested
+                        ) {
+                            ModelAllowanceHealth.recordFailure(
+                                attemptedOption, failure.message.orEmpty(),
+                            )
+                        }
+                    }
                 if (failure == null || handle.pauseRequested ||
                     failure is CancellationException || visibleTextCommitted ||
                     toolEventSeen
@@ -2599,28 +2621,6 @@ class SessionExecutionManager(
         val settings = currentSettings.value
         if (settings.defaultSummarizingModelKey == DisabledAuxiliaryModelKey) return null
         val providerConfigs = currentProviderConfigs.value
-        val titleSettings = resolveModelSettings(
-            baseSettings = settings,
-            providerConfigs = providerConfigs,
-            preferredModelKey = resolveStoredOrAutomaticModelKey(
-                modelKey = settings.defaultSummarizingModelKey,
-                options = providerConfigs.availableModelOptions(),
-                purpose = AutomaticModelPurpose.Title,
-                fallbackPurpose = AutomaticModelPurpose.Chat,
-            ),
-            fallbackModelKey = resolveDefaultChatModelKey(settings, providerConfigs),
-        )
-        if (!titleSettings.isProviderSetupValid()) {
-            return null
-        }
-        val modelKey = thinkingCatalogKey(titleSettings.piProviderId, titleSettings.modelId)
-        val thinkingLevelMap = settingsRepository.loadThinkingLevelMapsCache()[modelKey].orEmpty()
-        val modelsDevThinkingLevels = settingsRepository.loadThinkingCatalogCache()[modelKey]
-        val reasoningEffort = lowestAvailableReasoningEffort(
-            modelsDevThinkingLevels,
-            thinkingLevelMap,
-        )
-        val isReasoningModel = !modelsDevThinkingLevels.isNullOrEmpty()
         val prompt = buildString {
             appendLine("Summarize this assistant reasoning excerpt for a user-visible thinking timeline.")
             appendLine("Return exactly two short paragraphs: first a concise title, then one detail paragraph.")
@@ -2637,23 +2637,52 @@ class SessionExecutionManager(
             appendLine("Reasoning excerpt:")
             append(rawText.take(ReasoningSummaryMaxInputChars))
         }
-        val result = piCompletionClient?.completeOnce(
-            settings = reasoningEffort?.let { titleSettings.copy(reasoningEffort = it) } ?: titleSettings,
-            systemPrompt = ReasoningSummarySystemPrompt,
-            messages = listOf(
-                LlmMessage(
-                    role = "user",
-                    contentParts = listOf(LlmTextPart(prompt)),
+        // Auto-select by requirement (mid context) + allowance; fail
+        // over on 402/401/429/timeout, remember the winner as sticky.
+        for (candidate in auxiliaryModelCandidates(
+            settings, providerConfigs, AutomaticModelPurpose.Summarizing,
+            settings.defaultSummarizingModelKey,
+        ).take(8)) {
+            val titleSettings = settings.withModelOption(candidate)
+            if (!titleSettings.isProviderSetupValid()) continue
+            val modelKey = thinkingCatalogKey(titleSettings.piProviderId, titleSettings.modelId)
+            val thinkingLevelMap = settingsRepository.loadThinkingLevelMapsCache()[modelKey].orEmpty()
+            val modelsDevThinkingLevels = settingsRepository.loadThinkingCatalogCache()[modelKey]
+            val reasoningEffort = lowestAvailableReasoningEffort(
+                modelsDevThinkingLevels,
+                thinkingLevelMap,
+            )
+            val isReasoningModel = !modelsDevThinkingLevels.isNullOrEmpty()
+            val result = piCompletionClient?.completeOnce(
+                settings = reasoningEffort?.let { titleSettings.copy(reasoningEffort = it) } ?: titleSettings,
+                systemPrompt = ReasoningSummarySystemPrompt,
+                messages = listOf(
+                    LlmMessage(
+                        role = "user",
+                        contentParts = listOf(LlmTextPart(prompt)),
+                    )
+                ),
+                disableReasoning = false,
+                omitReasoningEffort = reasoningEffort == null,
+                thinkingLevelMap = thinkingLevelMap,
+                isReasoningModel = isReasoningModel,
+                modelsDevThinkingLevels = modelsDevThinkingLevels,
+                modelsDevLimits = settingsRepository.loadModelLimitsCache()[modelKey],
+            )
+            val text = result?.getOrNull()?.assistantText?.trim().orEmpty()
+            val summary = parseReasoningSummary(text)
+            if (summary != null) {
+                ModelAllowanceHealth.recordSuccess(
+                    candidate, AutomaticModelPurpose.Summarizing,
                 )
-            ),
-            disableReasoning = false,
-            omitReasoningEffort = reasoningEffort == null,
-            thinkingLevelMap = thinkingLevelMap,
-            isReasoningModel = isReasoningModel,
-            modelsDevThinkingLevels = modelsDevThinkingLevels,
-            modelsDevLimits = settingsRepository.loadModelLimitsCache()[modelKey],
-        )?.getOrNull()?.assistantText?.trim().orEmpty()
-        return parseReasoningSummary(result)
+                return summary
+            }
+            ModelAllowanceHealth.recordFailure(
+                candidate,
+                result?.exceptionOrNull()?.message ?: "empty summary response",
+            )
+        }
+        return null
     }
 
     private fun fallbackReasoningSummary(): ReasoningSummary = ReasoningSummary(

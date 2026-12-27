@@ -203,6 +203,8 @@ import com.zhousl.aether.data.findModelOption
 import com.zhousl.aether.data.normalizeLlmInactivityReconnectTimeoutSeconds
 import com.zhousl.aether.data.normalizeOldCommandHistoryRetentionHours
 import com.zhousl.aether.data.quickActionLabel
+import com.zhousl.aether.data.auxiliaryAutoReason
+import com.zhousl.aether.data.auxiliaryModelCandidates
 import com.zhousl.aether.data.resolveAutomaticModelKey
 import com.zhousl.aether.data.sortedForAutomaticModelPurpose
 import com.zhousl.aether.mod.AetherNativeModState
@@ -511,6 +513,7 @@ internal fun ProvidersListPage(
 @Composable
 internal fun DefaultModelsPage(
     modelOptions: List<ProviderModelOption>,
+    providerConfigs: List<LlmProviderConfig> = emptyList(),
     defaultChatModelKey: String,
     defaultTitleModelKey: String,
     defaultSummarizingModelKey: String,
@@ -526,18 +529,29 @@ internal fun DefaultModelsPage(
     val automaticChatLabel = modelOptions.findModelOption(
         modelOptions.resolveAutomaticModelKey(AutomaticModelPurpose.Chat)
     )?.fullLabel
-    val automaticTitleLabel = modelOptions.findModelOption(
-        modelOptions.resolveAutomaticModelKey(AutomaticModelPurpose.Title)
-            .ifBlank { modelOptions.resolveAutomaticModelKey(AutomaticModelPurpose.Chat) }
-    )?.fullLabel
-    val automaticNamingLabel = modelOptions.findModelOption(
-        modelOptions.resolveAutomaticModelKey(AutomaticModelPurpose.Naming)
-            .ifBlank { modelOptions.resolveAutomaticModelKey(AutomaticModelPurpose.Chat) }
-    )?.fullLabel
-    val automaticCompactingLabel = modelOptions.findModelOption(
-        modelOptions.resolveAutomaticModelKey(AutomaticModelPurpose.Compacting)
-            .ifBlank { modelOptions.resolveAutomaticModelKey(AutomaticModelPurpose.Chat) }
-    )?.fullLabel
+    // Background items auto-select by requirement + provider-key
+    // allowance; subtitle shows the currently resolved model and why.
+    // A stored default pointing at a missing/filtered model auto-repairs
+    // to the resolved candidate instead of showing blank/breaking.
+    fun autoSubtitle(purpose: AutomaticModelPurpose, manualKey: String): String {
+        val resolved = auxiliaryModelCandidates(
+            AppSettings(), providerConfigs, purpose, manualKey,
+        ).firstOrNull()
+        return resolved?.let {
+            "Automatic \u00b7 ${it.fullLabel} \u00b7 " +
+                auxiliaryAutoReason(it, purpose, providerConfigs)
+        } ?: "Automatic"
+    }
+    fun itemSubtitle(
+        purpose: AutomaticModelPurpose,
+        manualKey: String,
+    ): String = when {
+        manualKey == DisabledAuxiliaryModelKey -> "None"
+        manualKey.isBlank() -> autoSubtitle(purpose, manualKey)
+        modelOptions.findModelOption(manualKey) == null ->
+            autoSubtitle(purpose, manualKey)
+        else -> modelOptions.findModelOption(manualKey)?.fullLabel.orEmpty()
+    }
     SubPageScaffold(
         title = stringResource(R.string.settings_default_models),
         onBack = onBack,
@@ -558,54 +572,28 @@ internal fun DefaultModelsPage(
             SettingsNavRow(
                 icon = Icons.Rounded.Edit,
                 title = stringResource(R.string.settings_default_title_model),
-                subtitle = if (defaultTitleModelKey.isBlank()) {
-                    automaticTitleLabel?.let { stringResource(R.string.settings_automatic_model_with_name, it) }
-                        ?: stringResource(R.string.settings_automatic_model)
-                } else if (defaultTitleModelKey == DisabledAuxiliaryModelKey) {
-                    stringResource(R.string.settings_none)
-                } else {
-                    modelOptions.findModelOption(defaultTitleModelKey)?.fullLabel.orEmpty()
-                },
+                subtitle = itemSubtitle(AutomaticModelPurpose.Title, defaultTitleModelKey),
                 onClick = onOpenDefaultTitleModel,
             )
             CardDivider()
             SettingsNavRow(
                 icon = Icons.Rounded.AutoAwesome,
                 title = stringResource(R.string.settings_default_summarizing_model),
-                subtitle = if (defaultSummarizingModelKey.isBlank()) {
-                    automaticTitleLabel?.let { stringResource(R.string.settings_automatic_model_with_name, it) }
-                        ?: stringResource(R.string.settings_automatic_model)
-                } else if (defaultSummarizingModelKey == DisabledAuxiliaryModelKey) {
-                    stringResource(R.string.settings_none)
-                } else {
-                    modelOptions.findModelOption(defaultSummarizingModelKey)?.fullLabel.orEmpty()
-                },
+                subtitle = itemSubtitle(AutomaticModelPurpose.Summarizing, defaultSummarizingModelKey),
                 onClick = onOpenDefaultSummarizingModel,
             )
             CardDivider()
             SettingsNavRow(
                 icon = Icons.Rounded.Person,
                 title = stringResource(R.string.settings_default_naming_model),
-                subtitle = if (defaultNamingModelKey.isBlank()) {
-                    automaticNamingLabel?.let { stringResource(R.string.settings_automatic_model_with_name, it) }
-                        ?: stringResource(R.string.settings_automatic_model)
-                } else if (defaultNamingModelKey == DisabledAuxiliaryModelKey) {
-                    stringResource(R.string.settings_none)
-                } else {
-                    modelOptions.findModelOption(defaultNamingModelKey)?.fullLabel.orEmpty()
-                },
+                subtitle = itemSubtitle(AutomaticModelPurpose.Naming, defaultNamingModelKey),
                 onClick = onOpenDefaultNamingModel,
             )
             CardDivider()
             SettingsNavRow(
                 icon = Icons.Rounded.AutoAwesome,
                 title = stringResource(R.string.settings_default_compacting_model),
-                subtitle = if (defaultCompactingModelKey.isBlank()) {
-                    automaticCompactingLabel?.let { stringResource(R.string.settings_automatic_model_with_name, it) }
-                        ?: stringResource(R.string.settings_automatic_model)
-                } else {
-                    modelOptions.findModelOption(defaultCompactingModelKey)?.fullLabel.orEmpty()
-                },
+                subtitle = itemSubtitle(AutomaticModelPurpose.Compacting, defaultCompactingModelKey),
                 onClick = onOpenDefaultCompactingModel,
             )
         }

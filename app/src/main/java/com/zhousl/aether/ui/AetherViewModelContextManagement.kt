@@ -102,6 +102,9 @@ import com.zhousl.aether.data.lowestAvailableReasoningEffort
 import com.zhousl.aether.data.resolveAutomaticModelKey
 import com.zhousl.aether.data.resolveModelSettings
 import com.zhousl.aether.data.resolveDefaultCompactingModelSettings
+import com.zhousl.aether.data.AutomaticModelPurpose
+import com.zhousl.aether.data.ModelAllowanceHealth
+import com.zhousl.aether.data.auxiliaryModelCandidates
 import com.zhousl.aether.data.resolveDefaultSessionTitleModelKey
 import com.zhousl.aether.data.resolveStoredOrAutomaticModelKey
 import com.zhousl.aether.termux.TermuxSetupIssue
@@ -312,38 +315,61 @@ internal fun AetherViewModel.generateSessionTitle(
             val providerConfigs = _uiState.value.providerConfigs
             val namingModelKey = resolveDefaultSessionTitleModelKey(settings, providerConfigs)
             if (namingModelKey == com.zhousl.aether.data.DisabledAuxiliaryModelKey) return@launch
-            val titleSettings = resolveModelSettings(
-                baseSettings = settings,
-                providerConfigs = providerConfigs,
-                preferredModelKey = namingModelKey,
-                fallbackModelKey = resolveDefaultChatModelKey(settings, providerConfigs),
-            )
-            val modelKey = thinkingCatalogKey(titleSettings.piProviderId, titleSettings.modelId)
-            val thinkingLevelMap = _uiState.value.thinkingLevelClampsByProviderModel[modelKey].orEmpty()
-            val isReasoningModel = modelKey in _uiState.value.reasoningModels
-            val titleReasoningEffort = lowestAvailableReasoningEffort(
-                _uiState.value.thinkingLevelsByProviderModel[modelKey],
-                thinkingLevelMap,
-            )
-            val title = piCompletionClient.completeOnce(
-                settings = titleReasoningEffort?.let { titleSettings.copy(reasoningEffort = it) } ?: titleSettings,
-                systemPrompt = SessionTitleSystemPrompt,
-                messages = listOf(
-                    LlmMessage(
-                        role = "user",
-                        contentParts = listOf(LlmTextPart(titleInput)),
-                    )
-                ),
-                disableReasoning = false,
-                omitReasoningEffort = titleReasoningEffort == null,
-                thinkingLevelMap = thinkingLevelMap,
-                isReasoningModel = isReasoningModel,
-                modelsDevThinkingLevels = _uiState.value.thinkingLevelsByProviderModel[modelKey],
-                modelsDevLimits = _uiState.value.modelLimitsByProviderModel[modelKey],
-            ).getOrNull()
-                ?.assistantText
-                ?.sanitizeGeneratedSessionTitle()
-                .orEmpty()
+            // Auto-select by requirement + allowance: manual/sticky first,
+            // then healthy small/fast candidates; on 402/401/429/timeout
+            // fail over to the next candidate and remember the winner.
+            val titlePurpose = if (settings.defaultNamingModelKey.isNotBlank()) {
+                AutomaticModelPurpose.Naming
+            } else {
+                AutomaticModelPurpose.Title
+            }
+            val manualTitleKey = if (titlePurpose == AutomaticModelPurpose.Naming) {
+                settings.defaultNamingModelKey
+            } else {
+                settings.defaultTitleModelKey
+            }
+            var title = ""
+            for (candidate in auxiliaryModelCandidates(
+                settings, providerConfigs, titlePurpose, manualTitleKey,
+            ).take(12)) {
+                val titleSettings = settings.withModelOption(candidate)
+                val modelKey = thinkingCatalogKey(titleSettings.piProviderId, titleSettings.modelId)
+                val thinkingLevelMap = _uiState.value.thinkingLevelClampsByProviderModel[modelKey].orEmpty()
+                val isReasoningModel = modelKey in _uiState.value.reasoningModels
+                val titleReasoningEffort = lowestAvailableReasoningEffort(
+                    _uiState.value.thinkingLevelsByProviderModel[modelKey],
+                    thinkingLevelMap,
+                )
+                val result = piCompletionClient.completeOnce(
+                    settings = titleReasoningEffort?.let { titleSettings.copy(reasoningEffort = it) } ?: titleSettings,
+                    systemPrompt = SessionTitleSystemPrompt,
+                    messages = listOf(
+                        LlmMessage(
+                            role = "user",
+                            contentParts = listOf(LlmTextPart(titleInput)),
+                        )
+                    ),
+                    disableReasoning = false,
+                    omitReasoningEffort = titleReasoningEffort == null,
+                    thinkingLevelMap = thinkingLevelMap,
+                    isReasoningModel = isReasoningModel,
+                    modelsDevThinkingLevels = _uiState.value.thinkingLevelsByProviderModel[modelKey],
+                    modelsDevLimits = _uiState.value.modelLimitsByProviderModel[modelKey],
+                )
+                val generated = result.getOrNull()
+                    ?.assistantText
+                    ?.sanitizeGeneratedSessionTitle()
+                    .orEmpty()
+                if (generated.isNotBlank()) {
+                    ModelAllowanceHealth.recordSuccess(candidate, titlePurpose)
+                    title = generated
+                    break
+                }
+                ModelAllowanceHealth.recordFailure(
+                    candidate,
+                    result.exceptionOrNull()?.message ?: "empty title response",
+                )
+            }
 
             if (title.isBlank()) return@launch
 
@@ -432,30 +458,54 @@ internal fun AetherViewModel.compactSession(
             try {
                 val metadata = runtime.chatRepository.getAgentSessionMetadata(sessionId)
                 val settings = snapshot.settings
-                val compactingSettings = resolveDefaultCompactingModelSettings(
-                    settings = settings,
-                    providerConfigs = snapshot.providerConfigs,
-                )
                 val termuxWorkspaceDirectory = workspaceFileBridge.workspaceDirectory(
                     sessionId,
                     settings.agentWorkspaceMode,
                 )
-                // Recreate the Pi session with the selected compacting model. Existing in-memory
-                // sessions keep the model they were first opened with.
-                piKernelBridge.closeSession(sessionId, metadata?.jsonlPath.orEmpty())
-                piKernelBridge.compactSession(
-                    sessionId = sessionId,
-                    sessionPayload = JSONObject().apply {
-                        put("session_file", metadata?.jsonlPath.orEmpty())
-                        put("workspace_directory", runtime.runtimeRouter.alpineWorkspaceDirectory())
-                        put("termux_workspace_directory", termuxWorkspaceDirectory)
-                        put("runtime", metadata?.runtime ?: settings.defaultRuntimeId?.storageValue.orEmpty())
-                        put("platform", "android")
-                        put("model_config", compactingSettings.toCatalogPiModelConfig().toJson())
-                        put("system_prompt", "")
-                        put("host_tools", JSONArray())
-                    },
-                )
+                // Auto-select compacting model by requirement (large
+                // context) + allowance; fail over on 402/401/429/timeout,
+                // remember the winner as sticky for next compaction.
+                val compactCandidates = auxiliaryModelCandidates(
+                    settings, snapshot.providerConfigs,
+                    AutomaticModelPurpose.Compacting,
+                    settings.defaultCompactingModelKey,
+                ).take(8)
+                var compactFailure: Throwable? = null
+                var compacted = false
+                for (candidate in compactCandidates) {
+                    val compactingSettings = settings.withModelOption(candidate)
+                    try {
+                        piKernelBridge.closeSession(sessionId, metadata?.jsonlPath.orEmpty())
+                        piKernelBridge.compactSession(
+                            sessionId = sessionId,
+                            sessionPayload = JSONObject().apply {
+                                put("session_file", metadata?.jsonlPath.orEmpty())
+                                put("workspace_directory", runtime.runtimeRouter.alpineWorkspaceDirectory())
+                                put("termux_workspace_directory", termuxWorkspaceDirectory)
+                                put("runtime", metadata?.runtime ?: settings.defaultRuntimeId?.storageValue.orEmpty())
+                                put("platform", "android")
+                                put("model_config", compactingSettings.toCatalogPiModelConfig().toJson())
+                                put("system_prompt", "")
+                                put("host_tools", JSONArray())
+                            },
+                        )
+                        ModelAllowanceHealth.recordSuccess(
+                            candidate, AutomaticModelPurpose.Compacting,
+                        )
+                        compacted = true
+                        break
+                    } catch (throwable: Throwable) {
+                        if (throwable is CancellationException) throw throwable
+                        ModelAllowanceHealth.recordFailure(
+                            candidate, throwable.message.orEmpty(),
+                        )
+                        compactFailure = throwable
+                    }
+                }
+                if (!compacted) {
+                    throw compactFailure
+                        ?: IllegalStateException("No compacting model available")
+                }
                 val now = System.currentTimeMillis()
                 val compactedMessages = session.messages + ChatMessage(
                     id = "compact-status-$now",

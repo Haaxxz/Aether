@@ -728,6 +728,7 @@ enum class AutomaticModelPurpose {
     Chat,
     Title,
     Naming,
+    Summarizing,
     Compacting,
 }
 
@@ -898,6 +899,15 @@ fun automaticModelPriority(
             normalized.contains("mini") ||
                 normalized.contains("haiku") ||
                 normalized.contains("lite") -> 4
+            else -> null
+        }
+
+        AutomaticModelPurpose.Summarizing -> when {
+            normalized.contains("gemini35flash") -> 0
+            normalized.contains("gpt56luna") -> 1
+            normalized.contains("mini") ||
+                normalized.contains("haiku") ||
+                normalized.contains("flash") -> 2
             else -> null
         }
 

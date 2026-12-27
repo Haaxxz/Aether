@@ -808,6 +808,7 @@ fun SettingsScreen(
 
             SettingsPage.DefaultModels -> DefaultModelsPage(
                 modelOptions = enabledModelOptions,
+                providerConfigs = providerConfigs,
                 defaultChatModelKey = defaultChatModelKeyValue,
                 defaultTitleModelKey = defaultTitleModelKeyValue,
                 defaultSummarizingModelKey = defaultSummarizingModelKeyValue,
