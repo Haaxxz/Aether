@@ -462,8 +462,10 @@ class ProviderFormState constructor(
 fun rememberProviderFormState(
     existingConfig: LlmProviderConfig?,
     siblingConfigs: List<LlmProviderConfig> = emptyList(),
-): ProviderFormState = key(existingConfig?.id) {
+    sessionKey: Any? = null,
+): ProviderFormState = key(existingConfig?.id, sessionKey) {
     rememberSaveable(
+        sessionKey,
         saver = providerFormStateSaver(existingConfig),
     ) {
         ProviderFormState.fromConfig(existingConfig, siblingConfigs)
@@ -1052,6 +1054,7 @@ private enum class AddProviderStage {
 @Composable
 fun AddProviderWizard(
     state: ProviderFormState,
+    sessionKey: Any? = null,
     existingProviderIds: Set<String>,
     isFetchingModels: Boolean,
     onFetchModels: (LlmProviderConfig, (List<String>) -> Unit) -> Unit,
@@ -1064,12 +1067,16 @@ fun AddProviderWizard(
     saveLabel: String = stringResource(Res.string.common_save),
     onStageChanged: (Int) -> Unit = {},
 ) {
-    var stageName by rememberSaveable { mutableStateOf(AddProviderStage.Authentication.name) }
-    var selectedAuthMethodName by rememberSaveable {
+    // Keyed by session: each new add session starts at auth-method
+    // selection; downstream stages only follow from that choice.
+    var stageName by rememberSaveable(sessionKey) {
+        mutableStateOf(AddProviderStage.Authentication.name)
+    }
+    var selectedAuthMethodName by rememberSaveable(sessionKey) {
         mutableStateOf(ProviderAuthMethod.ApiKey.name)
     }
-    var providerSearch by rememberSaveable { mutableStateOf("") }
-    var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    var providerSearch by rememberSaveable(sessionKey) { mutableStateOf("") }
+    var showAdvanced by rememberSaveable(sessionKey) { mutableStateOf(false) }
     val stage = AddProviderStage.valueOf(stageName)
     val selectedAuthMethod = ProviderAuthMethod.valueOf(selectedAuthMethodName)
     val matchingProviders = remember(providerSearch, selectedAuthMethod) {

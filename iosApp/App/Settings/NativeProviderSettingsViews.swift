@@ -9,6 +9,9 @@ import QuickLook
 struct NativeProviderListView: View {
     @ObservedObject var model: NativeSettingsModel
     @State private var addingProvider = false
+    // Fresh identity per "+" tap: the add wizard always opens on
+    // auth-method selection, never a restored downstream stage.
+    @State private var addProviderSession = UUID()
 
     var body: some View {
         List {
@@ -48,12 +51,18 @@ struct NativeProviderListView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { addingProvider = true } label: { Image(systemName: "plus") }
+                Button {
+                    addProviderSession = UUID()
+                    addingProvider = true
+                } label: { Image(systemName: "plus") }
                     .accessibilityLabel(model.text("Add provider", "添加提供商"))
             }
         }
         .sheet(isPresented: $addingProvider) {
-            NavigationStack { NativeProviderEditor(model: model, provider: nil) }
+            NavigationStack {
+                NativeProviderEditor(model: model, provider: nil)
+                    .id(addProviderSession)
+            }
         }
     }
 

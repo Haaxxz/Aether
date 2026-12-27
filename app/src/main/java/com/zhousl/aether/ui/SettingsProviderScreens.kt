@@ -1174,6 +1174,7 @@ internal fun ModelSelectionListRow(
 internal fun ProviderEditPage(
     existingConfig: LlmProviderConfig?,
     siblingConfigs: List<LlmProviderConfig> = emptyList(),
+    addSession: Int = 0,
     existingProviderIds: Set<String>,
     isFetchingModels: Boolean,
     onSave: (LlmProviderConfig) -> Unit,
@@ -1186,7 +1187,13 @@ internal fun ProviderEditPage(
     onBack: () -> Unit,
 ) {
     val isNew = existingConfig == null
-    val formState = rememberProviderFormState(existingConfig, siblingConfigs)
+    // New providers get a fresh form per "+" session so auth selection
+    // is always the first step; edits keep their config identity.
+    val formState = rememberProviderFormState(
+        existingConfig,
+        siblingConfigs,
+        sessionKey = if (isNew) addSession else existingConfig?.id,
+    )
 
     if (isNew) {
         SubPageScaffold(
@@ -1195,6 +1202,7 @@ internal fun ProviderEditPage(
         ) {
             AddProviderWizard(
                 state = formState,
+                sessionKey = addSession,
                 existingProviderIds = existingProviderIds,
                 isFetchingModels = isFetchingModels,
                 onFetchModels = onFetchModels,

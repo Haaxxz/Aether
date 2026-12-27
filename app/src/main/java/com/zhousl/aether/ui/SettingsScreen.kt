@@ -621,6 +621,9 @@ fun SettingsScreen(
 
     // Track which provider is being edited
     var editingProviderId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Every "+" tap is a fresh add-provider session: the wizard always
+    // opens on auth-method selection, never a restored downstream stage.
+    var addProviderSession by rememberSaveable { mutableStateOf(0) }
     var editingScheduledTaskId by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun persistSettings() {
@@ -726,6 +729,10 @@ fun SettingsScreen(
             SettingsPage.ExtensionSettings -> "${targetPage.name}:$selectedExtensionSettingsId"
             SettingsPage.ExtensionSettingsCategory ->
                 "${targetPage.name}:$selectedExtensionSettingsId:$selectedExtensionSettingsCategoryId"
+            // Fresh saved-state bucket per "+" tap so the add wizard
+            // cannot restore a previous session's stage/form and skip
+            // auth-method selection.
+            SettingsPage.AddProvider -> "${targetPage.name}:$addProviderSession"
             else -> targetPage.name
         }
         pageStateHolder.SaveableStateProvider(pageStateKey) {
@@ -818,7 +825,11 @@ fun SettingsScreen(
                 },
                 onRemove = onRemoveProviderConfig,
                 onMoveProvider = onMoveProviderConfig,
-                onAddNew = { currentPage = SettingsPage.AddProvider.name },
+                onAddNew = {
+                    addProviderSession += 1
+                    onClearProviderAuthState()
+                    currentPage = SettingsPage.AddProvider.name
+                },
                 onBack = { currentPage = SettingsPage.Hub.name },
             )
 
@@ -972,6 +983,7 @@ fun SettingsScreen(
 
             SettingsPage.AddProvider -> ProviderEditPage(
                 existingConfig = null,
+                addSession = addProviderSession,
                 existingProviderIds = providerConfigs.map { it.providerId }.toSet(),
                 isFetchingModels = isFetchingModels,
                 onSave = { config ->
