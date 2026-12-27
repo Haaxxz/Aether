@@ -260,6 +260,10 @@ fun auxiliaryModelCandidates(
             .thenBy { if (ModelAllowanceHealth.hasSucceeded(it, purpose)) 0 else 1 }
             .thenBy { if (isKnownFreeAllowanceModel(it)) 0 else 1 }
             .thenBy { if (ModelAllowanceHealth.hasSucceeded(it)) 0 else 1 }
+            .thenByDescending { option ->
+                configsById[option.providerConfigId]
+                    ?.let { ProviderQuotaCache.selectionScore(it) } ?: 0.5
+            }
             .thenByDescending { availableKeys(it) }
             .thenBy { automaticModelPriority(it.modelId, purpose) ?: Int.MAX_VALUE }
             .thenBy { it.providerId }

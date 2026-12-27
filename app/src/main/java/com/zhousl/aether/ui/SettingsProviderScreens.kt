@@ -198,6 +198,9 @@ import com.zhousl.aether.data.effectiveApiKeys
 import com.zhousl.aether.data.pooledProviderDisplayName
 import com.zhousl.aether.data.pooledUsageTotals
 import com.zhousl.aether.data.providerKeyUsageId
+import com.zhousl.aether.data.ProviderQuotaCache
+import com.zhousl.aether.data.ProviderQuotaSource
+import com.zhousl.aether.data.ProviderQuotaUnit
 import com.zhousl.aether.data.pi.PiProviderAuthState
 import com.zhousl.aether.data.findModelOption
 import com.zhousl.aether.data.normalizeLlmInactivityReconnectTimeoutSeconds
@@ -453,12 +456,48 @@ internal fun ProvidersListPage(
     onAddNew: () -> Unit,
     onBack: () -> Unit,
 ) {
+    // Real remaining quota where the provider exposes it (Malibu/Quotum
+    // /v1/usage), labelled estimates elsewhere. Refreshed on open
+    // (TTL-cached) and by the refresh action; failures degrade to the
+    // estimate/local numbers already on the cards.
+    var quotaVersion by remember { mutableIntStateOf(0) }
+    var quotaRefreshing by remember { mutableStateOf(false) }
+    val quotaScope = rememberCoroutineScope()
+    LaunchedEffect(providerConfigs) {
+        ProviderQuotaCache.refresh(providerConfigs, providerKeyUsage)
+        quotaVersion += 1
+    }
     SubPageScaffold(
         title = stringResource(R.string.settings_model_providers),
         onBack = onBack,
         trailingIcon = Icons.Rounded.Add,
         onTrailingAction = onAddNew,
     ) {
+        SettingsSubtleActionButton(
+            label = stringResource(
+                if (quotaRefreshing) {
+                    R.string.settings_provider_quota_refreshing
+                } else {
+                    R.string.settings_provider_quota_refresh
+                },
+            ),
+            onClick = {
+                if (!quotaRefreshing) {
+                    quotaRefreshing = true
+                    quotaScope.launch {
+                        ProviderQuotaCache.refresh(
+                            providerConfigs,
+                            providerKeyUsage,
+                            force = true,
+                        )
+                        quotaVersion += 1
+                        quotaRefreshing = false
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
         if (providerConfigs.isEmpty()) {
             SettingsCardGroup {
                 Column(
@@ -490,6 +529,7 @@ internal fun ProvidersListPage(
                 ProviderCard(
                     config = config,
                     providerKeyUsage = providerKeyUsage,
+                    quotaVersion = quotaVersion,
                     onEnabledChange = { enabled -> onSetProviderEnabled(config.id, enabled) },
                     onEdit = { onEdit(config.id) },
                     onRemove = { onRemove(config.id) },
@@ -604,6 +644,7 @@ internal fun DefaultModelsPage(
 internal fun ProviderCard(
     config: LlmProviderConfig,
     providerKeyUsage: Map<String, com.zhousl.aether.data.ProviderKeyUsageTotals> = emptyMap(),
+    quotaVersion: Int = 0,
     onEnabledChange: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
@@ -619,17 +660,29 @@ internal fun ProviderCard(
         null
     }
 
-    // Combined balance figure for the single provider token: local
-    // consumption summed across every pooled key/account. No provider
-    // exposes per-key balance, so this is labelled a local count.
+    // Combined figure for the single provider token: remaining quota
+    // summed across pooled keys — real API value where the provider
+    // exposes it (Malibu/Quotum), labelled allowance estimate where it
+    // does not (Inferway/Kitani), local consumption otherwise.
     val pooledUsage = config.pooledUsageTotals(providerKeyUsage)
+    val pooledQuota = remember(config, providerKeyUsage, quotaVersion) {
+        if (config.authMethod == ProviderAuthMethod.ApiKey) {
+            ProviderQuotaCache.pooledQuota(config, providerKeyUsage)
+        } else {
+            null
+        }
+    }
     var poolExpanded by rememberSaveable(config.id) { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(AetherSurface)
-            .clickable(enabled = (keyPoolHealth?.totalKeys ?: 0) > 1) {
+            .clickable(
+                enabled = (keyPoolHealth?.totalKeys ?: 0) > 1 ||
+                    (pooledQuota?.source == ProviderQuotaSource.Api &&
+                        pooledQuota.remaining != null),
+            ) {
                 poolExpanded = !poolExpanded
             }
             .padding(16.dp),
@@ -694,7 +747,31 @@ internal fun ProviderCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (pooledUsage.tokensConsumed > 0L) {
+            // Only providers whose API actually returns quota show a
+            // remaining figure; estimated allowances are never displayed.
+            val quotaRemaining = pooledQuota
+                ?.takeIf { it.source == ProviderQuotaSource.Api }
+                ?.remaining
+            if (quotaRemaining != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(
+                        R.string.settings_provider_quota_remaining,
+                        formatPooledTokenCount(quotaRemaining),
+                        stringResource(
+                            if (pooledQuota.unit == ProviderQuotaUnit.Requests) {
+                                R.string.settings_provider_quota_unit_requests
+                            } else {
+                                R.string.settings_provider_quota_unit_tokens
+                            },
+                        ),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AetherOnSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else if (pooledUsage.tokensConsumed > 0L) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = stringResource(
@@ -725,18 +802,39 @@ internal fun ProviderCard(
             )
         }
     }
-    // Per-key breakdown only in the expanded detail view.
-    if (poolExpanded && (keyPoolHealth?.totalKeys ?: 0) > 1) {
+    // Per-key breakdown only in the expanded detail view: real remaining
+    // + reset where the API reports it, labelled estimate otherwise.
+    if (poolExpanded && (keyPoolHealth?.totalKeys ?: 0) > 0) {
         Spacer(Modifier.height(10.dp))
         val keys = config.effectiveApiKeys()
         keys.forEachIndexed { index, key ->
             val totals = providerKeyUsage[providerKeyUsageId(key)]
+            val quota = pooledQuota?.perKey?.getOrNull(index)
+            val quotaText = when {
+                quota?.remaining != null &&
+                    quota.source == ProviderQuotaSource.Api -> stringResource(
+                    R.string.settings_provider_key_quota_detail,
+                    formatPooledTokenCount(quota.remaining),
+                    stringResource(
+                        if (quota.unit == ProviderQuotaUnit.Requests) {
+                            R.string.settings_provider_quota_unit_requests
+                        } else {
+                            R.string.settings_provider_quota_unit_tokens
+                        },
+                    ),
+                    formatQuotaReset(quota.resetAtMillis),
+                )
+                else -> stringResource(
+                    R.string.settings_provider_key_usage_detail,
+                    formatPooledTokenCount(totals?.tokensConsumed ?: 0L),
+                )
+            }
             Text(
                 text = stringResource(
-                    R.string.settings_provider_key_usage_detail,
+                    R.string.settings_provider_key_detail_line,
                     index + 1,
                     keys.size,
-                    formatPooledTokenCount(totals?.tokensConsumed ?: 0L),
+                    quotaText,
                     ProviderKeyCooldowns.keyState(config, key),
                 ),
                 style = MaterialTheme.typography.bodySmall,
@@ -745,6 +843,23 @@ internal fun ProviderCard(
             )
         }
     }
+    }
+}
+
+private fun formatQuotaReset(resetAtMillis: Long): String {
+    if (resetAtMillis <= 0L) return ""
+    val reset = java.time.Instant.ofEpochMilli(resetAtMillis)
+        .atZone(java.time.ZoneId.systemDefault())
+    val time = reset.format(
+        java.time.format.DateTimeFormatter.ofPattern("HH:mm", Locale.US),
+    )
+    val today = java.time.LocalDate.now()
+    return when (reset.toLocalDate()) {
+        today -> " · resets $time"
+        today.plusDays(1) -> " · resets tomorrow $time"
+        else -> " · resets " + reset.format(
+            java.time.format.DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.US),
+        )
     }
 }
 

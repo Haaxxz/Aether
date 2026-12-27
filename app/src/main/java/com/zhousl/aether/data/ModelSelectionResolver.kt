@@ -170,9 +170,16 @@ fun autoFallbackCandidates(
             healthy.ifEmpty { candidates }
         }
     val byProvider = options.groupBy { it.providerConfigId }
-    val providerOrder = byProvider.keys.sortedBy {
-        if (it == currentSettings.providerConfigId) 1 else 0
-    }
+    // Prefer providers with remaining quota (real API value where known,
+    // labelled estimate elsewhere); exhausted pools go last but stay
+    // reachable. Current provider still yields to others first.
+    val providerOrder = byProvider.keys.sortedWith(
+        compareBy<String> { if (it == currentSettings.providerConfigId) 1 else 0 }
+            .thenByDescending { configId ->
+                configsById[configId]?.let { ProviderQuotaCache.selectionScore(it) }
+                    ?: 0.5
+            },
+    )
     val queues = providerOrder.map { ArrayDeque(byProvider.getValue(it)) }
     val interleaved = mutableListOf<ProviderModelOption>()
     while (queues.any { it.isNotEmpty() }) {

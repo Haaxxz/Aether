@@ -340,6 +340,8 @@ class SettingsRepository(
             val current = parseProviderKeyUsage(prefs[PROVIDER_KEY_USAGE_JSON].orEmpty())
                 .toMutableMap()
             val previous = current[keyId] ?: ProviderKeyUsageTotals()
+            val dayStart = utcDayStartMillis(System.currentTimeMillis())
+            val sameDay = previous.dayStartMillis == dayStart
             current[keyId] = previous.copy(
                 tokensConsumed = previous.tokensConsumed + tokensConsumed,
                 apiReportedTokens = previous.apiReportedTokens +
@@ -347,6 +349,10 @@ class SettingsRepository(
                 estimatedTokens = previous.estimatedTokens +
                     if (apiReported) 0L else tokensConsumed,
                 requests = previous.requests + 1L,
+                dayStartMillis = dayStart,
+                tokensToday = (if (sameDay) previous.tokensToday else 0L) +
+                    tokensConsumed,
+                requestsToday = (if (sameDay) previous.requestsToday else 0L) + 1L,
             )
             prefs[PROVIDER_KEY_USAGE_JSON] = serializeProviderKeyUsage(current)
         }
@@ -1294,6 +1300,9 @@ private fun parseProviderKeyUsage(raw: String): Map<String, ProviderKeyUsageTota
                         apiReportedTokens = item.optLong("apiTokens"),
                         estimatedTokens = item.optLong("estimatedTokens"),
                         requests = item.optLong("requests"),
+                        dayStartMillis = item.optLong("dayStart"),
+                        tokensToday = item.optLong("tokensToday"),
+                        requestsToday = item.optLong("requestsToday"),
                     ),
                 )
             }
@@ -1310,7 +1319,10 @@ private fun serializeProviderKeyUsage(
                 .put("tokens", totals.tokensConsumed)
                 .put("apiTokens", totals.apiReportedTokens)
                 .put("estimatedTokens", totals.estimatedTokens)
-                .put("requests", totals.requests),
+                .put("requests", totals.requests)
+                .put("dayStart", totals.dayStartMillis)
+                .put("tokensToday", totals.tokensToday)
+                .put("requestsToday", totals.requestsToday),
         )
     }
 }.toString()

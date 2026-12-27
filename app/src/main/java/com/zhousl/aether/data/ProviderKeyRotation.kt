@@ -20,11 +20,12 @@ data class ProviderKeyPoolHealth(
 )
 
 /**
- * Locally tracked consumption for one pooled key. No provider in Aether
- * exposes a per-key balance/usage API, so balances are never fabricated:
- * this counts tokens actually consumed through Aether (API-reported usage
+ * Locally tracked consumption for one pooled key. Real remaining quota
+ * comes from ProviderQuota where the provider exposes it; this ledger
+ * counts tokens actually consumed through Aether (API-reported usage
  * when the response carries it, otherwise the local estimate, tracked
- * separately). A pooled provider's combined figure is the SUM across its
+ * separately) and feeds labelled allowance estimates elsewhere. A pooled
+ * provider's combined figure is the SUM across its
  * keys — e.g. Google with 5 account keys is one provider token whose
  * consumed total is all 5 accounts summed.
  */
@@ -33,6 +34,10 @@ data class ProviderKeyUsageTotals(
     val apiReportedTokens: Long = 0L,
     val estimatedTokens: Long = 0L,
     val requests: Long = 0L,
+    /** UTC day bucket for allowance estimates (see ProviderQuota). */
+    val dayStartMillis: Long = 0L,
+    val tokensToday: Long = 0L,
+    val requestsToday: Long = 0L,
 ) {
     operator fun plus(other: ProviderKeyUsageTotals): ProviderKeyUsageTotals =
         ProviderKeyUsageTotals(
@@ -40,6 +45,11 @@ data class ProviderKeyUsageTotals(
             apiReportedTokens = apiReportedTokens + other.apiReportedTokens,
             estimatedTokens = estimatedTokens + other.estimatedTokens,
             requests = requests + other.requests,
+            dayStartMillis = maxOf(dayStartMillis, other.dayStartMillis),
+            tokensToday = (if (dayStartMillis >= other.dayStartMillis) tokensToday else 0L) +
+                (if (other.dayStartMillis >= dayStartMillis) other.tokensToday else 0L),
+            requestsToday = (if (dayStartMillis >= other.dayStartMillis) requestsToday else 0L) +
+                (if (other.dayStartMillis >= dayStartMillis) other.requestsToday else 0L),
         )
 }
 

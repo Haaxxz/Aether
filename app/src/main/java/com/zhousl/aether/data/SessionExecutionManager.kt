@@ -1467,7 +1467,12 @@ class SessionExecutionManager(
             .flatMap { it.effectiveApiKeys() }
             .distinct()
         if (keyPool.size <= 1) return settings
-        val availableKey = ProviderKeyCooldowns.firstAvailableKey(config.id, keyPool)
+        val availableKeys = keyPool.filter { key ->
+            !ProviderKeyCooldowns.isCoolingDown(config.id, key)
+        }
+        // Prefer the pooled key with the most remaining quota when known.
+        val availableKey = ProviderQuotaCache.bestKey(config, availableKeys)
+            ?: availableKeys.firstOrNull()
             ?: return settings
         return if (availableKey == settings.apiKey) settings else settings.copy(apiKey = availableKey)
     }

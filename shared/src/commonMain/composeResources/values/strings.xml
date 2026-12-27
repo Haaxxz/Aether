@@ -405,7 +405,14 @@
     <string name="settings_provider_key_pool_health">%1$d keys pooled · %2$d available · %3$d limited · %4$d dead</string>
     <string name="settings_provider_single_key">1 key</string>
     <string name="settings_provider_pooled_usage">%1$s tokens used (local count, summed across keys)</string>
-    <string name="settings_provider_key_usage_detail">key %1$d/%2$d · %3$s tokens · %4$s</string>
+    <string name="settings_provider_quota_remaining">%1$s %2$s left today</string>
+    <string name="settings_provider_quota_unit_tokens">tokens</string>
+    <string name="settings_provider_quota_unit_requests">requests</string>
+    <string name="settings_provider_key_detail_line">key %1$d/%2$d · %3$s · %4$s</string>
+    <string name="settings_provider_key_quota_detail">%1$s %2$s left%3$s</string>
+    <string name="settings_provider_key_usage_detail">%1$s tokens used (local count)</string>
+    <string name="settings_provider_quota_refresh">Refresh quota</string>
+    <string name="settings_provider_quota_refreshing">Refreshing quota…</string>
     <string name="settings_no_enabled_models_available">No enabled models available</string>
     <string name="settings_enable_provider_model_first">Enable at least one provider model first, then return here to choose a default.</string>
     <string name="settings_search_models">Search models</string>
