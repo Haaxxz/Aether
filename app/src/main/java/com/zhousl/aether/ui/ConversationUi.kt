@@ -228,14 +228,14 @@ internal sealed interface ConversationListItem {
 }
 
 internal val ConversationTopFadeHeight = 42.dp
-internal val ComposerCardShape = RoundedCornerShape(26.dp)
-internal val ComposerFocusedCardShape = RoundedCornerShape(28.dp)
+internal val ComposerCardShape = RoundedCornerShape(999.dp)
+internal val ComposerFocusedCardShape = RoundedCornerShape(32.dp)
 internal val ComposerPlusMenuMaxHeight = 372.dp
 internal const val ComposerPopupActionDelayMillis = 240L
 internal const val MinimumWallClockMillis = 946_684_800_000L
 internal val ChatGptControlShadow = Color(0x14000000)
 internal val ChatGptComposerShadow = Color(0x18000000)
-internal val ChatGptPurple = Color(0xFF9B5CFF)
+internal val ChatGptPurple = Color(0xFFFFFFFF) // Mika white primary
 internal val ChatGptMotionEasing = CubicBezierEasing(0.22f, 0.84f, 0.18f, 1f)
 
 internal enum class PendingGenerationIndicator {
@@ -594,7 +594,7 @@ fun ConversationScreen(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(AetherBackgroundGradientTop, AetherBackground, AetherSurface)
+                        listOf(AetherBackgroundGradientTop, AetherBackground, AetherBackground)
                     )
                 )
                 .padding(innerPadding)

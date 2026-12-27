@@ -35,6 +35,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -189,6 +190,7 @@ import com.zhousl.aether.platform.PlatformWebView
 import com.zhousl.aether.ui.theme.AetherBackground
 import com.zhousl.aether.ui.theme.AetherBackgroundGradientTop
 import com.zhousl.aether.ui.theme.AetherOnSurface
+import com.zhousl.aether.ui.theme.AetherOutlineSoft
 import com.zhousl.aether.ui.theme.AetherOnSurfaceVariant
 import com.zhousl.aether.ui.theme.AetherPrimary
 import com.zhousl.aether.ui.theme.AetherScrim
@@ -696,7 +698,8 @@ internal fun ConversationComposerBar(
                             animationSpec = tween(durationMillis = 320, easing = ChatGptMotionEasing),
                         )
                         .clip(fieldShape)
-                        .background(AetherSurface)
+                        .background(AetherSurfaceHigh.copy(alpha = 0.92f))
+                        .border(1.dp, AetherOutlineSoft, fieldShape)
                         .padding(
                             start = fieldContentStartPadding,
                             end = 8.dp,
@@ -1073,7 +1076,7 @@ internal fun ComposerPauseButton(
                 .offset(x = 0.5.dp)
                 .size(11.dp)
                 .clip(RoundedCornerShape(3.dp))
-                .background(Color.White)
+                .background(Color.Black)
         )
     }
 }
@@ -1123,7 +1126,7 @@ internal fun ComposerSubmitButton(
             } else {
                 stringResource(R.string.common_send)
             },
-            tint = Color.White,
+            tint = if (enabled) Color.Black else AetherOnSurfaceVariant,
             modifier = Modifier.size(21.dp),
         )
     }

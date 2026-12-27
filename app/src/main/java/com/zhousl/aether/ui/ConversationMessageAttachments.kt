@@ -35,6 +35,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -356,6 +357,10 @@ fun ReconnectingStatusCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(AetherSurfaceHigh.copy(alpha = 0.72f))
+            .border(1.dp, AetherOutlineSoft, RoundedCornerShape(24.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .animateContentSize(
                 animationSpec = tween(durationMillis = ToolTransitionDurationMillis, easing = ToolTransitionEasing),
             )

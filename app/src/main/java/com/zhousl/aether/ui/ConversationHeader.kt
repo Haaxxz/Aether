@@ -35,6 +35,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -188,6 +189,7 @@ import com.zhousl.aether.platform.PlatformWebView
 import com.zhousl.aether.ui.theme.AetherBackground
 import com.zhousl.aether.ui.theme.AetherBackgroundGradientTop
 import com.zhousl.aether.ui.theme.AetherOnSurface
+import com.zhousl.aether.ui.theme.AetherOutlineSoft
 import com.zhousl.aether.ui.theme.AetherOnSurfaceVariant
 import com.zhousl.aether.ui.theme.AetherPrimary
 import com.zhousl.aether.ui.theme.AetherScrim
@@ -361,7 +363,8 @@ internal fun ConversationModelSelector(
             Row(
                 modifier = Modifier.height(38.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(AetherSurface.copy(alpha = 0.96f))
+                    .background(AetherSurfaceHigh.copy(alpha = 0.92f))
+                    .border(1.dp, AetherOutlineSoft, RoundedCornerShape(999.dp))
                     .clickable(enabled = options.isNotEmpty()) {
                         onOpened()
                         menuSelectedModelKey = selectedModelKey
