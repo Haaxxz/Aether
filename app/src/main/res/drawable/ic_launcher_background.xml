@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Near-black vertical gradient matching the app UI (#1B1B1D to #050505),
+     with a faint glass highlight at the top. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="linear"
+                android:angle="270"
+                android:startColor="#1B1B1D"
+                android:centerColor="#101012"
+                android:endColor="#050505" />
+        </shape>
+    </item>
+    <item
+        android:top="-54dp"
+        android:left="-20dp"
+        android:right="-20dp"
+        android:bottom="54dp">
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="70dp"
+                android:startColor="#2EFFFFFF"
+                android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

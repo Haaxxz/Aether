@@ -1,10 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:insetLeft="18dp"
-    android:insetTop="18dp"
-    android:insetRight="18dp"
-    android:insetBottom="18dp">
-    <bitmap
-        android:gravity="fill"
-        android:src="@drawable/aether_mark" />
-</inset>
+<!-- Aether orbit mark: three embers orbiting a breathing core on a tilted
+     glass ring, white on the near-black gradient background. Matches the
+     in-app working indicator and the Mika-style dark UI. All artwork stays
+     inside the adaptive-icon safe zone (central 66dp of 108dp). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft halo behind the core -->
+    <path
+        android:pathData="M54,54 m-13,0 a13,13 0 1,0 26,0 a13,13 0 1,0 -26,0"
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.08" />
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-22">
+
+        <!-- Tilted orbit ring -->
+        <path
+            android:pathData="M24,54 a30,13 0 1,0 60,0 a30,13 0 1,0 -60,0"
+            android:strokeWidth="2.6"
+            android:strokeColor="#FFFFFF"
+            android:strokeAlpha="0.55"
+            android:fillColor="#00000000" />
+
+        <!-- Ember 1 (largest, front-right) -->
+        <path
+            android:pathData="M80,47.5 m-4.6,0 a4.6,4.6 0 1,0 9.2,0 a4.6,4.6 0 1,0 -9.2,0"
+            android:fillColor="#FFFFFF" />
+
+        <!-- Ember 2 (back-left) -->
+        <path
+            android:pathData="M28,60.5 m-3.6,0 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0"
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.85" />
+
+        <!-- Ember 3 (smallest, bottom) -->
+        <path
+            android:pathData="M59.2,66.8 m-2.8,0 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0"
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.7" />
+    </group>
+
+    <!-- Core -->
+    <path
+        android:pathData="M54,54 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0"
+        android:fillColor="#FFFFFF" />
+</vector>
