@@ -170,6 +170,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.core.graphics.PathParser
 import com.zhousl.aether.R
 import com.zhousl.aether.data.InstalledSkill
+import com.zhousl.aether.data.ContextGuard
 import com.zhousl.aether.data.CreateExtensionSkillId
 import com.zhousl.aether.data.AppLanguage
 import com.zhousl.aether.data.AgentModeDisplayState
@@ -384,6 +385,8 @@ fun ConversationScreen(
     onDismissTermuxSetupNotice: () -> Unit,
     onDismissStarterPromptHint: () -> Unit,
     isSending: Boolean,
+    contextWindowTokens: Long = ContextGuard.FallbackWindowTokens,
+    onCompactNow: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberSaveable(
@@ -413,13 +416,51 @@ fun ConversationScreen(
             }
         }
     }
-    val compactSuggestion = remember(messages) { compactCommandSuggestion(messages) }
-        val sessionStats = remember(messages, compactSuggestion.percent) {
-        buildConversationSessionStats(messages, compactSuggestion.percent)
+    val contextSnapshot = remember(messages, contextWindowTokens) {
+        contextUsageSnapshot(messages, contextWindowTokens)
     }
-    val compactSuggestionText = compactSuggestion.percent?.let { percent ->
-        stringResource(R.string.chat_compact_thread_context_percent, "$percent%")
-    } ?: stringResource(R.string.chat_compact_thread_context)
+    val contextPercent = contextSnapshot.percent
+    val sessionStats = remember(messages, contextPercent) {
+        buildConversationSessionStats(
+            messages,
+            contextPercent.takeIf { messages.size >= 2 },
+        )
+    }
+    val compactSuggestionText = if (messages.size >= 2) {
+        stringResource(R.string.chat_compact_thread_context_percent, "$contextPercent%")
+    } else {
+        stringResource(R.string.chat_compact_thread_context)
+    }
+    // Threshold nudge: once per crossing, dismissible, resets after
+    // compaction drops usage back under the soft threshold.
+    var dismissedNudgeLevel by rememberSaveable(conversationStateKey) {
+        mutableIntStateOf(0)
+    }
+    val nudgeLevel = when (ContextGuard.nudgeFor(contextPercent)) {
+        ContextGuard.Nudge.None -> 0
+        ContextGuard.Nudge.Soft -> 1
+        ContextGuard.Nudge.Strong -> 2
+    }
+    LaunchedEffect(nudgeLevel) {
+        if (nudgeLevel == 0) dismissedNudgeLevel = 0
+    }
+    val showContextNudge = nudgeLevel > dismissedNudgeLevel &&
+        !isSending && !isCompacting && messages.size >= 2
+    var showPreflightDialog by rememberSaveable(conversationStateKey) {
+        mutableStateOf(false)
+    }
+    val guardedSend: () -> Unit = {
+        val promptTokens = ContextGuard.estimateTokens(inputValue.length.toLong())
+        val warn = !isSending && !isCompacting && messages.size >= 2 &&
+            inputValue.isNotBlank() &&
+            ContextGuard.shouldWarnBeforeSend(
+                usedTokens = contextSnapshot.usedTokens,
+                promptTokens = promptTokens,
+                windowTokens = contextSnapshot.windowTokens,
+                longToolWork = ContextGuard.looksLikeLongToolWork(inputValue),
+            )
+        if (warn) showPreflightDialog = true else onSend()
+    }
     val lastVisibleMessageAuthor = remember(messages) {
         messages.lastOrNull { message ->
             message.displayKind == MessageDisplayKind.Standard
@@ -687,6 +728,19 @@ fun ConversationScreen(
                             )
                         }
                     }
+                    if (showContextNudge) {
+                        item(key = "context-nudge") {
+                            ContextNudgeCard(
+                                percent = contextPercent,
+                                strong = nudgeLevel >= 2,
+                                onCompact = {
+                                    dismissedNudgeLevel = nudgeLevel
+                                    onCompactNow()
+                                },
+                                onDismiss = { dismissedNudgeLevel = nudgeLevel },
+                            )
+                        }
+                    }
                     if (
                         shouldRenderPendingGenerationBlock(
                             isSending = isSending,
@@ -782,6 +836,9 @@ fun ConversationScreen(
                 onModelSelectorOpened = onModelSelectorOpened,
                 onReasoningEffortSelected = onReasoningEffortSelected,
                 onNewChat = onNewChat,
+                contextMeterLabel = contextSnapshot.meterLabel
+                    .takeIf { messages.isNotEmpty() },
+                contextPercent = contextPercent,
             )
 
             ConversationComposerOverlay(
@@ -825,7 +882,7 @@ fun ConversationScreen(
                 onDismissTermuxSetupNotice = onDismissTermuxSetupNotice,
                 onDismissStarterPromptHint = onDismissStarterPromptHint,
                 onFocusChanged = { composerFocused = it },
-                onSend = onSend,
+                onSend = guardedSend,
                 onQueueFollowUp = onQueueFollowUp,
                 onSteerFollowUp = onSteerFollowUp,
             )
@@ -848,6 +905,21 @@ fun ConversationScreen(
                     }
                 },
             )
+
+            if (showPreflightDialog) {
+                ContextPreflightDialog(
+                    percent = contextPercent,
+                    onCompactFirst = {
+                        showPreflightDialog = false
+                        onCompactNow()
+                    },
+                    onSendAnyway = {
+                        showPreflightDialog = false
+                        onSend()
+                    },
+                    onDismiss = { showPreflightDialog = false },
+                )
+            }
 
             previewAttachment?.let { attachment ->
                 AttachmentPreviewDialog(

@@ -166,6 +166,19 @@ internal fun AetherViewModel.handleTurnEvent(
             }
             current.copy(unviewedCompletedSessionIds = unviewedCompletedSessionIds)
         }
+        // Auto-compact at ~90% of the working model's real window so
+        // the next turn does not die with a context-full error.
+        if (
+            isSuccessfulAssistantReply &&
+            shouldAutoCompactContext(
+                usage = event.tokenUsage,
+                tokenUsageSource = event.tokenUsageSource,
+                assistantText = "",
+                contextWindow = contextWindowTokensForSession(event.sessionId),
+            )
+        ) {
+            compactSession(event.sessionId, manual = false)
+        }
         if ("turn_complete" in aetherAppExtensionManager.state.value.snapshot.eventNames) {
             aetherAppExtensionManager.emitEvent(
                 event = "turn_complete",

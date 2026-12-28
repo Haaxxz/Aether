@@ -147,6 +147,13 @@
     <string name="chat_compact_thread_context_percent">Compact this thread&apos;s context (%1$s full)</string>
     <string name="chat_context_percent">%1$s full context</string>
     <string name="chat_compact">Compact</string>
+    <string name="chat_context_nudge">Context %1$d%% — compact now?</string>
+    <string name="chat_context_nudge_strong">Context %1$d%% — compact before it fills</string>
+    <string name="chat_context_preflight_title">Context may overflow</string>
+    <string name="chat_context_preflight_body">This chat is at %1$d%% of the model context window. Long tool work may overflow it. Compact first, or send anyway?</string>
+    <string name="chat_context_compact_first">Compact first</string>
+    <string name="chat_context_send_anyway">Send anyway</string>
+    <string name="common_dismiss">Dismiss</string>
     <string name="chat_additional_context">Additional context</string>
     <string name="chat_add_note">Add a note</string>
     <string name="chat_ask_agent_mode">Ask Phone Use</string>

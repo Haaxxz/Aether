@@ -49,8 +49,16 @@ class ConversationUiTest {
 
     @Test
     fun autoCompactionKeepsPiReserveBeforeContextIsFull() {
-        assertFalse(shouldAutoCompactContext(LlmTokenUsage(totalTokens = 111_616), "api", ""))
-        assertTrue(shouldAutoCompactContext(LlmTokenUsage(totalTokens = 111_617), "api", ""))
+        // 128K fallback window, proportional 12.8K reserve: past 115.2K.
+        assertFalse(shouldAutoCompactContext(LlmTokenUsage(totalTokens = 115_200), "api", ""))
+        assertTrue(shouldAutoCompactContext(LlmTokenUsage(totalTokens = 115_201), "api", ""))
+        // Real 32K window compacts near 90%, not at a hardcoded 111K.
+        assertTrue(
+            shouldAutoCompactContext(
+                LlmTokenUsage(totalTokens = 29_600), "api", "",
+                contextWindow = 32_768,
+            )
+        )
         assertFalse(
             shouldAutoCompactContext(
                 LlmTokenUsage(totalTokens = 127_999),

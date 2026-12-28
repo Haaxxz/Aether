@@ -124,6 +124,8 @@ import com.zhousl.aether.data.AppSettings
 import com.zhousl.aether.data.ProviderModelOption
 import com.zhousl.aether.data.PiExtensionUiRequest
 import com.zhousl.aether.data.availableModelOptions
+import com.zhousl.aether.data.ContextGuard
+import com.zhousl.aether.data.thinkingCatalogKey
 import com.zhousl.aether.data.scanOrderedModelOptions
 import com.zhousl.aether.data.isOnboardingComplete
 import com.zhousl.aether.data.LocalRuntimeId
@@ -634,6 +636,23 @@ private fun AetherAppContent(
             options = conversationModelOptions,
         )
     }
+    // Real context window of the working model (models.dev limit when
+    // known); 128K only as fallback for unknown custom lanes.
+    val conversationContextWindowTokens = remember(
+        selectedConversationModelKey,
+        conversationModelOptions,
+        uiState.modelLimitsByProviderModel,
+    ) {
+        val option = conversationModelOptions
+            .firstOrNull { it.key == selectedConversationModelKey }
+        ContextGuard.resolveWindow(
+            option?.let {
+                uiState.modelLimitsByProviderModel[
+                    thinkingCatalogKey(it.piProviderId, it.modelId)
+                ]?.contextWindow
+            },
+        )
+    }
     val pendingToolInvocations = currentSessionExecution?.pendingToolInvocations.orEmpty()
     val pendingResponseBlocks = currentSessionExecution?.pendingResponseBlocks.orEmpty()
     val pendingAssistantText = currentSessionExecution?.pendingAssistantText.orEmpty()
@@ -1094,6 +1113,8 @@ private fun AetherAppContent(
                     onSetChromeSelected = viewModel::setComposerChromeSelected,
                     onCancelEdit = viewModel::cancelMessageEdit,
                     onSend = viewModel::sendCurrentMessage,
+                    contextWindowTokens = conversationContextWindowTokens,
+                    onCompactNow = viewModel::compactCurrentSessionKeepingDraft,
                     onQueueFollowUp = viewModel::queueCurrentMessage,
                     onSteerFollowUp = viewModel::steerCurrentMessage,
                     onMenu = { scope.launch { drawerState.open() } },

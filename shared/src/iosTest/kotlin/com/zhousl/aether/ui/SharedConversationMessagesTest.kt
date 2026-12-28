@@ -658,8 +658,14 @@ class SharedConversationMessagesTest {
 
     @Test
     fun autoCompactionKeepsPiReserveBeforeContextIsFull() {
-        assertFalse(shouldAutoCompactSharedContext(SharedPiUsage(totalTokens = 111_616), "api", ""))
-        assertTrue(shouldAutoCompactSharedContext(SharedPiUsage(totalTokens = 111_617), "api", ""))
+        assertFalse(shouldAutoCompactSharedContext(SharedPiUsage(totalTokens = 115_200), "api", ""))
+        assertTrue(shouldAutoCompactSharedContext(SharedPiUsage(totalTokens = 115_201), "api", ""))
+        assertTrue(
+            shouldAutoCompactSharedContext(
+                SharedPiUsage(totalTokens = 29_600), "api", "",
+                contextWindow = 32_768,
+            )
+        )
         assertFalse(
             shouldAutoCompactSharedContext(
                 SharedPiUsage(totalTokens = 127_999),

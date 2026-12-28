@@ -43,6 +43,7 @@ import com.zhousl.aether.data.PublicCatalogThinkingResult
 import com.zhousl.aether.data.thinkingCatalogKey
 import com.zhousl.aether.data.LlmProviderConfig
 import com.zhousl.aether.data.LlmTokenUsage
+import com.zhousl.aether.data.ContextGuard
 import com.zhousl.aether.data.ModelCatalogClient
 import com.zhousl.aether.data.LocalRuntimeId
 import com.zhousl.aether.data.ProviderModelOption
@@ -141,9 +142,11 @@ private const val MaxSetupOutputChars = 48_000
 internal const val SessionTitleSystemPrompt =
     "Generate a concise chat title for this conversation. Return only the title, in the user's language when possible, with no quotes, no emoji, and at most 6 words."
 internal const val CompactCommand = "/compact"
-// Pi Coding Agent defaults: compact before the model loses the 16K response reserve.
-private const val ContextWindowTokens = 128_000L
-private const val AutoCompactionReserveTokens = 16_384L
+// Compact before the model loses its response reserve. The window is
+// the working model's real reported limit; 128K is fallback only, and
+// the reserve is proportional (10%, clamped) so a 32K lane compacts
+// near 90% instead of never reaching a hardcoded 111K threshold.
+private const val ContextWindowTokens = ContextGuard.FallbackWindowTokens
 internal const val MaxInlineImageAttachmentBytes = 5 * 1024 * 1024
 
 internal fun shouldAutoCompactContext(
@@ -151,16 +154,22 @@ internal fun shouldAutoCompactContext(
     tokenUsageSource: String,
     assistantText: String,
     contextWindow: Long = ContextWindowTokens,
-    reserveTokens: Long = AutoCompactionReserveTokens,
+    reserveTokens: Long = -1L,
 ): Boolean {
     val totalTokens = usage?.withMissingTotalResolved()?.totalTokens ?: return false
-    if (contextWindow <= reserveTokens) return false
+    val window = ContextGuard.resolveWindow(contextWindow)
+    val reserve = if (reserveTokens >= 0L) {
+        reserveTokens
+    } else {
+        ContextGuard.autoCompactionReserve(window)
+    }
+    if (window <= reserve) return false
     val trailingEstimate = if (tokenUsageSource == "estimated") {
-        (assistantText.length + 3L) / 4L
+        ContextGuard.estimateTokens(assistantText.length.toLong())
     } else {
         0L
     }
-    return totalTokens + trailingEstimate > contextWindow - reserveTokens
+    return totalTokens + trailingEstimate > window - reserve
 }
 
 internal fun mergeImportedPiExtensions(
@@ -3555,6 +3564,33 @@ class AetherViewModel(
                 else session.copy(chromeEnabled = resolvedSelected)
             }
         }
+    }
+
+    /** Compact from nudge/pre-flight without losing the typed draft. */
+    fun compactCurrentSessionKeepingDraft() {
+        compactSession(
+            _uiState.value.currentSessionId,
+            manual = true,
+            snapshot = _uiState.value,
+            preserveDraft = true,
+        )
+    }
+
+    /** Real context window for a session's working model, 128K fallback. */
+    internal fun contextWindowTokensForSession(sessionId: String): Long {
+        val state = _uiState.value
+        val session = state.sessions.firstOrNull { it.id == sessionId }
+        val modelKey = session?.selectedModelKey?.ifBlank { state.draftSelectedModelKey }
+            ?: state.draftSelectedModelKey
+        val option = state.providerConfigs.availableModelOptions()
+            .firstOrNull { it.key == modelKey }
+        return ContextGuard.resolveWindow(
+            option?.let {
+                state.modelLimitsByProviderModel[
+                    thinkingCatalogKey(it.piProviderId, it.modelId)
+                ]?.contextWindow
+            },
+        )
     }
 
     fun sendCurrentMessage() {

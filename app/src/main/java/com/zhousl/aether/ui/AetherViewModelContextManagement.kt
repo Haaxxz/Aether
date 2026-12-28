@@ -415,6 +415,7 @@ internal fun AetherViewModel.compactSession(
         sessionId: String,
         manual: Boolean,
         snapshot: AetherUiState = _uiState.value,
+        preserveDraft: Boolean = false,
     ) {
         if ((manual && snapshot.editingSessionId != null) || snapshot.editingSessionId == sessionId) {
             if (!manual) return
@@ -439,7 +440,9 @@ internal fun AetherViewModel.compactSession(
             return
         }
         _uiState.update { current ->
-            if (manual) {
+            if (manual && preserveDraft) {
+                current.copy(compactingSessionId = sessionId)
+            } else if (manual) {
                 current.copy(
                     draftInput = "",
                     draftAttachments = emptyList(),

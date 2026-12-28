@@ -1795,6 +1795,99 @@ function observedBashDefinition(state: AgentSessionState): ReturnType<typeof cre
   };
 }
 
+// Tool-output guard: one huge log/file dump must not fill the context.
+// Text entering Pi history is head+tail capped; the full output is
+// saved under the workspace so the model can read it back in pieces.
+const TOOL_OUTPUT_MAX_CHARS = 12000;
+
+export function truncateToolOutputText(
+  text: string,
+  savedPath?: string,
+  maxChars: number = TOOL_OUTPUT_MAX_CHARS,
+): string {
+  if (text.length <= maxChars) return text;
+  const headChars = Math.floor((maxChars * 2) / 3);
+  const tailChars = maxChars - headChars;
+  const omitted = text.length - headChars - tailChars;
+  const marker =
+    `\n\n[tool output truncated: ${omitted} chars omitted to protect context` +
+    (savedPath ? `; full output saved to ${savedPath}` : "") +
+    "]\n\n";
+  return text.slice(0, headChars) + marker + text.slice(text.length - tailChars);
+}
+
+async function capToolResultForHistory(
+  state: AgentSessionState,
+  toolName: string,
+  result: AgentToolResult<JsonObject>,
+): Promise<AgentToolResult<JsonObject>> {
+  const textParts = result.content.filter(
+    (part): part is TextContent => part.type === "text",
+  );
+  const totalChars = textParts.reduce((sum, part) => sum + part.text.length, 0);
+  const details = asObject(result.details);
+  const outputJson = asString(details.output_json);
+  if (totalChars <= TOOL_OUTPUT_MAX_CHARS && outputJson.length <= TOOL_OUTPUT_MAX_CHARS) {
+    return result;
+  }
+  const fullText = textParts.map((part) => part.text).join("");
+  let savedPath = "";
+  try {
+    const directory = path.join(state.workspaceDirectory, ".aether", "tool-outputs");
+    await fs.mkdir(directory, { recursive: true });
+    const safeName = toolName.replace(/[^A-Za-z0-9_-]+/g, "-") || "tool";
+    savedPath = path.join(directory, `${Date.now()}-${safeName}.txt`);
+    await fs.writeFile(savedPath, fullText || outputJson, "utf8");
+  } catch {
+    savedPath = "";
+  }
+  let remaining = TOOL_OUTPUT_MAX_CHARS;
+  const content = result.content.map((part) => {
+    if (part.type !== "text") return part;
+    if (remaining <= 0) {
+      return {
+        type: "text" as const,
+        text: truncateToolOutputText(part.text, savedPath || undefined, 0),
+      };
+    }
+    const capped = truncateToolOutputText(
+      part.text,
+      savedPath || undefined,
+      Math.min(remaining, TOOL_OUTPUT_MAX_CHARS),
+    );
+    remaining -= Math.min(part.text.length, TOOL_OUTPUT_MAX_CHARS);
+    return { type: "text" as const, text: capped };
+  });
+  return {
+    ...result,
+    content,
+    details: {
+      ...details,
+      ...(outputJson
+        ? { output_json: truncateToolOutputText(outputJson, savedPath || undefined) }
+        : {}),
+      truncated_for_context: true,
+      ...(savedPath ? { full_output_path: savedPath } : {}),
+    },
+  };
+}
+
+function withToolOutputGuard(
+  state: AgentSessionState,
+  definition: ToolDefinition<any, any, any>,
+): ToolDefinition<any, any, any> {
+  const execute = definition.execute.bind(definition) as (
+    ...args: unknown[]
+  ) => Promise<AgentToolResult<JsonObject>>;
+  return {
+    ...definition,
+    execute: (async (...args: unknown[]) => {
+      const result = await execute(...args);
+      return capToolResultForHistory(state, definition.name, result);
+    }) as ToolDefinition<any, any, any>["execute"],
+  };
+}
+
 function nativeToolDefinitions(state: AgentSessionState): ToolDefinition<any, any, any>[] {
   const cwd = state.workspaceDirectory;
   return [
@@ -1838,7 +1931,19 @@ function sessionSettings(payload: JsonObject, config: ModelConfig): SettingsMana
     defaultModel: config.model_id,
     defaultThinkingLevel: thinkingLevelFor(payload) ?? "off",
     enableSkillCommands: true,
-    compaction: { enabled: true },
+    compaction: {
+      enabled: true,
+      // Reserve ~10% of the model's real window (clamped) so small
+      // lanes compact near 90% instead of overflowing first.
+      reserveTokens: Math.min(
+        16384,
+        Math.max(2048, Math.floor((config.context_window ?? 128000) / 10)),
+      ),
+      keepRecentTokens: Math.min(
+        20000,
+        Math.max(2000, Math.floor((config.context_window ?? 128000) / 4)),
+      ),
+    },
     retry: {
       enabled: true,
       maxRetries: Math.max(0, asNumber(payload.max_retries, config.max_retries ?? DEFAULT_AGENT_RETRY_MAX_RETRIES)),
@@ -2288,7 +2393,7 @@ async function createNativeAgentSession(
     ...allowedHostToolDefinitions(payload.host_tools, platform).map((tool) =>
       createAgentHostToolDefinition(state, tool),
     ),
-  ];
+  ].map((definition) => withToolOutputGuard(state, definition));
   const created = await createAgentSession({
     cwd: workspaceDirectory,
     agentDir,

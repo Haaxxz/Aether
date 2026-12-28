@@ -227,6 +227,8 @@ internal fun ConversationTopOverlay(
     onModelSelectorOpened: () -> Unit,
     onReasoningEffortSelected: (String) -> Unit,
     onNewChat: () -> Unit,
+    contextMeterLabel: String? = null,
+    contextPercent: Int = 0,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -251,6 +253,8 @@ internal fun ConversationTopOverlay(
                     onModelSelectorOpened = onModelSelectorOpened,
                     onReasoningEffortSelected = onReasoningEffortSelected,
                     onNewChat = onNewChat,
+                    contextMeterLabel = contextMeterLabel,
+                    contextPercent = contextPercent,
                 )
                 AetherExtensionSlot(
                     slot = AetherExtensionSlotChatTop,
@@ -282,6 +286,8 @@ internal fun ConversationTopBar(
     onModelSelectorOpened: () -> Unit,
     onReasoningEffortSelected: (String) -> Unit,
     onNewChat: () -> Unit,
+    contextMeterLabel: String? = null,
+    contextPercent: Int = 0,
 ) {
     AetherConversationTopBarFrame(
         modifier = modifier
@@ -303,6 +309,8 @@ internal fun ConversationTopBar(
             onSelected = onModelSelected,
             onOpened = onModelSelectorOpened,
             onReasoningEffortSelected = onReasoningEffortSelected,
+            contextMeterLabel = contextMeterLabel,
+            contextPercent = contextPercent,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -320,6 +328,8 @@ internal fun ConversationModelSelector(
     onSelected: (String, (Boolean) -> Unit) -> Unit,
     onOpened: () -> Unit,
     onReasoningEffortSelected: (String) -> Unit,
+    contextMeterLabel: String? = null,
+    contextPercent: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -421,6 +431,20 @@ internal fun ConversationModelSelector(
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
                     )
+                    if (!contextMeterLabel.isNullOrBlank()) {
+                        Text(
+                            text = contextMeterLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (contextPercent >= 80) {
+                                AetherOnSurface
+                            } else {
+                                AetherOnSurfaceVariant.copy(alpha = 0.75f)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,

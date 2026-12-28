@@ -200,6 +200,7 @@ import com.zhousl.aether.platform.platformHapticFeedback
 import com.zhousl.aether.platform.NativeSettingsCommandHandler
 import com.zhousl.aether.platform.NativeSettingsHost
 import com.zhousl.aether.data.LlmProviderConfig
+import com.zhousl.aether.data.ContextGuard
 import com.zhousl.aether.data.LocalRuntimeId
 import com.zhousl.aether.data.ProviderModelOption
 import com.zhousl.aether.data.AetherSettingsStore
@@ -865,9 +866,9 @@ private const val SharedCompactingMaxInputChars = 120_000
 private const val SharedCompactingSummaryMaxChars = 16_000
 private const val SharedCompactingSystemPrompt =
     "Compress the conversation into a faithful continuation note. Preserve user goals, decisions, constraints, important facts, unresolved work, and concrete identifiers. Keep it concise and do not invent details. Return only the note."
-// Pi Coding Agent defaults: compact before the model loses the 16K response reserve.
-private const val SharedContextWindowTokens = 128_000L
-private const val SharedAutoCompactionReserveTokens = 16_384L
+// Compact before the model loses its response reserve; reserve is
+// proportional to the real window (see ContextGuard), 128K fallback.
+private const val SharedContextWindowTokens = ContextGuard.FallbackWindowTokens
 
 private const val SharedInitialStreamingStatusText = "Thinking"
 private const val SharedInitialStreamingStatusDetail = "Aether is working on this turn."
@@ -5938,15 +5939,55 @@ internal fun shouldAutoCompactSharedContext(
     tokenUsageSource: String,
     assistantText: String,
     contextWindow: Long = SharedContextWindowTokens,
-    reserveTokens: Long = SharedAutoCompactionReserveTokens,
+    reserveTokens: Long = -1L,
 ): Boolean {
-    if (usage == null || !usage.totalTokensAvailable || contextWindow <= reserveTokens) return false
+    if (usage == null || !usage.totalTokensAvailable) return false
+    val window = ContextGuard.resolveWindow(contextWindow)
+    val reserve = if (reserveTokens >= 0L) {
+        reserveTokens
+    } else {
+        ContextGuard.autoCompactionReserve(window)
+    }
+    if (window <= reserve) return false
     val trailingEstimate = if (tokenUsageSource == "estimated") {
         approximateSharedReasoningTokenCount(assistantText).toLong()
     } else {
         0L
     }
-    return usage.totalTokens + trailingEstimate > contextWindow - reserveTokens
+    return usage.totalTokens + trailingEstimate > window - reserve
+}
+
+/** Header context meter from reported usage or a chars/4 estimate. */
+internal fun sharedContextMeterLabel(
+    messages: List<SharedChatMessage>,
+    contextWindow: Int?,
+): String? {
+    if (messages.isEmpty()) return null
+    val window = ContextGuard.resolveWindow(contextWindow)
+    val segmentStart = messages.indexOfLast {
+        it.displayKind == SharedMessageDisplayKind.CompactStatus
+    } + 1
+    val segment = messages.drop(segmentStart).filter {
+        it.displayKind != SharedMessageDisplayKind.HiddenContext
+    }
+    val reported = segment.asReversed().firstNotNullOfOrNull { message ->
+        message.usage?.takeIf { it.totalTokensAvailable && it.totalTokens > 0L }
+            ?.totalTokens
+    }
+    if (reported != null) {
+        return ContextGuard.formatMeter(reported, window, estimated = false)
+    }
+    val estimatedChars = segment.sumOf { message ->
+        message.text.length.toLong() +
+            message.tools.sumOf {
+                (it.name.length + it.argumentsJson.length + it.outputJson.length).toLong()
+            }
+    }
+    return ContextGuard.formatMeter(
+        ContextGuard.estimateTokens(estimatedChars),
+        window,
+        estimated = true,
+    )
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
@@ -6987,6 +7028,10 @@ private fun ConversationTopBar(
                         showTrailingAction = !duoWorkspace,
                     ) {
                         SharedConversationModelSelector(
+                            contextMeterLabel = sharedContextMeterLabel(
+                                messages,
+                                contextUsage[selectedSessionId]?.full ?: contextWindow,
+                            ),
                             chatTitle = chatTitle,
                             options = modelOptions,
                             modelCatalogInfo = modelCatalogInfo,
@@ -7023,6 +7068,7 @@ private fun ConversationTopBar(
 
 @Composable
 private fun SharedConversationModelSelector(
+    contextMeterLabel: String? = null,
     chatTitle: String,
     options: List<ProviderModelOption>,
     modelCatalogInfo: Map<String, SharedModelCatalogInfo>,
@@ -7088,6 +7134,16 @@ private fun SharedConversationModelSelector(
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
                     )
+                    if (!contextMeterLabel.isNullOrBlank()) {
+                        Text(
+                            text = contextMeterLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AetherOnSurfaceVariant.copy(alpha = 0.75f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
             NativeChatControl("model", buildJsonObject {
