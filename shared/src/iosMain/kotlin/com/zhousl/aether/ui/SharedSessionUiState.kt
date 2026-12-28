@@ -33,6 +33,10 @@ internal class SharedSessionUiState(
     var editingMessageId by mutableStateOf("")
     var job by mutableStateOf<Job?>(null)
     var streamingStatus by mutableStateOf("")
+    // Header model semantics: blank = plain "Auto" (nothing connected
+    // yet); scanning = model being tried (fading); else connected (solid).
+    var headerModelId by mutableStateOf("")
+    var headerModelScanning by mutableStateOf(false)
     var selectedModelKey by mutableStateOf(selectedModelKey)
     var title by mutableStateOf(title.ifBlank { "New chat" })
     var hasCustomTitle by mutableStateOf(false)

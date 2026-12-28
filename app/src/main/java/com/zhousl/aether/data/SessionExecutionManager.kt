@@ -118,6 +118,12 @@ data class SessionExecutionState(
     val pendingInputs: List<PendingSessionInput> = emptyList(),
     val activeResponseGroupId: String? = null,
     val activeTurnStartedAtMillis: Long? = null,
+    // Chat-header model semantics: blank = no model connected yet this
+    // session (header shows plain "Auto"); scanning = this model is
+    // currently being tried (header name fades in/out); otherwise the
+    // model actually connected/working (solid). Never a stale default.
+    val headerModelId: String = "",
+    val headerModelScanning: Boolean = false,
 )
 
 /** Switching to the app being controlled must not suspend the Phone Use agent itself. */
@@ -798,6 +804,26 @@ class SessionExecutionManager(
                     .size
             }
             val scanAttempts = mutableListOf<String>()
+            var headerConnected = false
+            fun updateHeaderModel(modelId: String, scanning: Boolean) {
+                updateExecutionState(handle.sessionId) { current ->
+                    if (current.headerModelId == modelId &&
+                        current.headerModelScanning == scanning
+                    ) {
+                        current
+                    } else {
+                        current.copy(
+                            headerModelId = modelId,
+                            headerModelScanning = scanning,
+                        )
+                    }
+                }
+            }
+            fun markHeaderConnected() {
+                if (headerConnected) return
+                headerConnected = true
+                updateHeaderModel(attemptSettings.modelId, scanning = false)
+            }
             var scanBlockId: String? = null
             var scanFinalized = false
             fun updateModelScanBlock(summary: String, state: String) {
@@ -842,6 +868,8 @@ class SessionExecutionManager(
             }
             var result: Result<AetherAgentTurnResult>
             while (true) {
+                headerConnected = false
+                updateHeaderModel(attemptSettings.modelId, scanning = true)
                 triedModelKeys += buildModelOptionKey(
                     attemptSettings.providerConfigId,
                     attemptSettings.modelId,
@@ -868,11 +896,12 @@ class SessionExecutionManager(
                 modelsDevThinkingLevels = modelsDevThinkingLevels,
                 modelsDevLimits = modelsDevLimits,
                 sessionBranch = resolvedSessionBranch,
-                onToolEvent = { event -> toolEventSeen = true; emitToolEvent(event) },
-                onToolProgress = { event -> toolEventSeen = true; emitToolEvent(event) },
+                onToolEvent = { event -> toolEventSeen = true; markHeaderConnected(); emitToolEvent(event) },
+                onToolProgress = { event -> toolEventSeen = true; markHeaderConnected(); emitToolEvent(event) },
                 onAssistantReasoningDelta = { delta ->
                     if (handle.pauseRequested) return@runTurn
                     if (delta.isEmpty()) return@runTurn
+                    markHeaderConnected()
                     handle.finishDirectReasoningSummaryChunk()
                     appendReasoningDelta(
                         handle = handle,
@@ -890,6 +919,7 @@ class SessionExecutionManager(
                 onAssistantTextDelta = { delta ->
                     if (handle.pauseRequested) return@runTurn
                     if (delta.isEmpty()) return@runTurn
+                    markHeaderConnected()
                     if (firstAssistantTokenAtMillis == null) {
                         firstAssistantTokenAtMillis = System.currentTimeMillis()
                     }
@@ -1194,12 +1224,17 @@ class SessionExecutionManager(
                 scanFinalized = true
             }
             if (handle.pauseRequested) {
+                updateHeaderModel(
+                    if (headerConnected) attemptSettings.modelId else "",
+                    scanning = false,
+                )
                 return finalizePausedTurn(
                     handle = handle,
                     snapshot = _executionStates.value[handle.sessionId] ?: SessionExecutionState(sessionId = handle.sessionId),
                 )
             }
             if (result.isSuccess) {
+                updateHeaderModel(attemptSettings.modelId, scanning = false)
                 // Sticky model: the model that just replied becomes this
                 // session's selected model (persisted with the session),
                 // so the next question resumes it directly. A manual pick
@@ -1209,6 +1244,10 @@ class SessionExecutionManager(
                     winnerSettings = attemptSettings,
                     turnStartSelectedModelKey = turnStartSelectedModelKey,
                 )
+            } else if (!headerConnected) {
+                // Nothing connected: header returns to plain "Auto",
+                // never naming a model that is not actually working.
+                updateHeaderModel("", scanning = false)
             }
 
             completeActiveReasoning(

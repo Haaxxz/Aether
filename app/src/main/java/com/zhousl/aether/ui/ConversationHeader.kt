@@ -22,7 +22,11 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -189,6 +193,7 @@ import com.zhousl.aether.data.ProviderModelOption
 import com.zhousl.aether.data.SessionExecutionState
 import com.zhousl.aether.data.SessionFollowUpMode
 import com.zhousl.aether.data.quickActionLabel
+import com.zhousl.aether.platform.LocalReduceMotion
 import com.zhousl.aether.data.thinkingCatalogKey
 import com.zhousl.aether.termux.TermuxSetupState
 import com.zhousl.aether.platform.PlatformWebView
@@ -229,6 +234,8 @@ internal fun ConversationTopOverlay(
     onNewChat: () -> Unit,
     contextMeterLabel: String? = null,
     contextPercent: Int = 0,
+    headerModelId: String = "",
+    headerModelScanning: Boolean = false,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -255,6 +262,8 @@ internal fun ConversationTopOverlay(
                     onNewChat = onNewChat,
                     contextMeterLabel = contextMeterLabel,
                     contextPercent = contextPercent,
+                    headerModelId = headerModelId,
+                    headerModelScanning = headerModelScanning,
                 )
                 AetherExtensionSlot(
                     slot = AetherExtensionSlotChatTop,
@@ -288,6 +297,8 @@ internal fun ConversationTopBar(
     onNewChat: () -> Unit,
     contextMeterLabel: String? = null,
     contextPercent: Int = 0,
+    headerModelId: String = "",
+    headerModelScanning: Boolean = false,
 ) {
     AetherConversationTopBarFrame(
         modifier = modifier
@@ -311,6 +322,8 @@ internal fun ConversationTopBar(
             onReasoningEffortSelected = onReasoningEffortSelected,
             contextMeterLabel = contextMeterLabel,
             contextPercent = contextPercent,
+            headerModelId = headerModelId,
+            headerModelScanning = headerModelScanning,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -330,6 +343,8 @@ internal fun ConversationModelSelector(
     onReasoningEffortSelected: (String) -> Unit,
     contextMeterLabel: String? = null,
     contextPercent: Int = 0,
+    headerModelId: String = "",
+    headerModelScanning: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -348,7 +363,6 @@ internal fun ConversationModelSelector(
     // While the panel is open, the in-menu pick drives the highlight.
     val effectiveSelectedKey = if (expanded) menuSelectedModelKey else selectedModelKey
     val selectedOption = options.firstOrNull { it.key == effectiveSelectedKey }
-        ?: options.firstOrNull()
     val supportedThinkingLevels = selectedOption?.let { option ->
         thinkingLevelsByProviderModel[thinkingCatalogKey(option.piProviderId, option.modelId)]
     }.orEmpty()
@@ -372,10 +386,30 @@ internal fun ConversationModelSelector(
         ?: fallbackLabel
 
     val headerTitle = chatTitle.trim().ifBlank { stringResource(R.string.common_new_chat) }
-    val autoModelLabel = stringResource(
-        R.string.chat_header_auto_model,
-        selectedOption?.modelId?.substringAfterLast('/') ?: fallbackLabel,
+    // Header semantics: plain "Auto" before any model connects;
+    // "Auto : model" fading while that model is being scanned/tried
+    // (switching as scan moves on); solid once actually connected.
+    // Never a stale/default model name.
+    val autoModelLabel = if (headerModelId.isBlank()) {
+        stringResource(R.string.chat_header_auto)
+    } else {
+        stringResource(
+            R.string.chat_header_auto_model,
+            headerModelId.substringAfterLast('/'),
+        )
+    }
+    val reduceMotion = LocalReduceMotion.current
+    val scanningTransition = rememberInfiniteTransition(label = "header_model_scanning")
+    val pulsingAlpha by scanningTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "header_model_scanning_alpha",
     )
+    val scanningAlpha = if (headerModelScanning && !reduceMotion) pulsingAlpha else 1f
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -426,7 +460,7 @@ internal fun ConversationModelSelector(
                     Text(
                         text = autoModelLabel,
                         style = MaterialTheme.typography.bodySmall,
-                        color = AetherOnSurfaceVariant,
+                        color = AetherOnSurfaceVariant.copy(alpha = scanningAlpha),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,

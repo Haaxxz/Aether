@@ -1075,6 +1075,8 @@ private fun AetherAppContent(
                     modelOptions = conversationModelOptions,
                     modelCatalogInfo = uiState.modelCatalogInfo,
                     selectedModelKey = selectedConversationModelKey,
+                    headerModelId = currentSessionExecution?.headerModelId.orEmpty(),
+                    headerModelScanning = currentSessionExecution?.headerModelScanning == true,
                     reasoningEffort = uiState.settings.reasoningEffort,
                     thinkingLevelsByProviderModel = uiState.thinkingLevelsByProviderModel,
                     thinkingLevelClampsByProviderModel = uiState.thinkingLevelClampsByProviderModel,

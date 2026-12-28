@@ -17,7 +17,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -2094,6 +2098,8 @@ fun IosComposeApp(
                 modelId = config.modelId,
             )
             target.streamingStatus = SharedInitialStreamingStatusText
+            target.headerModelId = config.modelId
+            target.headerModelScanning = true
             target.hasUnviewedCompletion = false
             target.job = appScope.launch {
                 val runningJob = currentCoroutineContext()[Job]
@@ -2231,6 +2237,7 @@ fun IosComposeApp(
                             reasoningTracker.finishDirectSummaryChunk()
                             val now = platformCurrentTimeMillis()
                             if (responseStartedAt == 0L) responseStartedAt = now
+                            target.headerModelScanning = false
                             enqueueReasoningSummary(
                                 target = target,
                                 assistantId = assistantId,
@@ -2251,6 +2258,7 @@ fun IosComposeApp(
                             target.streamingStatus = ""
                         },
                         onAssistantReasoningDelta = { delta ->
+                            target.headerModelScanning = false
                             backgroundLeases[target.id]?.update("Reasoning")
                             reasoningTracker.finishDirectSummaryChunk()
                             val now = platformCurrentTimeMillis()
@@ -2300,6 +2308,7 @@ fun IosComposeApp(
                             }
                         },
                         onToolEvent = { event ->
+                            target.headerModelScanning = false
                             backgroundLeases[target.id]?.update("Running ${event.name}")
                             if (event.outputJson == null) {
                                 reasoningTracker.finishRawChunk()
@@ -2567,6 +2576,8 @@ fun IosComposeApp(
                             fallbackConfig = config,
                         )
                         target.messages.updateMessage(assistantId) { current ->
+                            target.headerModelId = ""
+                            target.headerModelScanning = false
                             current.completeAssistantReasoning(completedAt)
                                 .withSharedRequestFailure(sharedFailureMessage(error)).copy(
                                 isError = false,
@@ -2647,6 +2658,7 @@ fun IosComposeApp(
                                     }
                                 }
                             target.streamingStatus = ""
+                            target.headerModelScanning = false
                             target.job = null
                             endBackgroundExecution(target)
                             if (target.id != currentSession.id) {
@@ -4071,6 +4083,8 @@ fun IosComposeApp(
                     composerState = currentSession,
                     isSending = currentSession.isWorking,
                     streamingStatus = currentSession.streamingStatus,
+                    headerModelId = currentSession.headerModelId,
+                    headerModelScanning = currentSession.headerModelScanning,
                     selectedModelKey = resolveSharedConversationModelKey(
                         selectedModelKey = currentSession.selectedModelKey,
                         defaultChatModelKey = sharedAppSettings.defaultChatModelKey,
@@ -6013,6 +6027,8 @@ private fun SharedChatScreen(
     composerState: SharedSessionUiState,
     isSending: Boolean,
     streamingStatus: String,
+    headerModelId: String = "",
+    headerModelScanning: Boolean = false,
     selectedModelKey: String,
     modelOptions: List<ProviderModelOption>,
     modelCatalogInfo: Map<String, SharedModelCatalogInfo>,
@@ -6756,6 +6772,8 @@ private fun SharedChatScreen(
                     duoWorkspace = isDuo,
                     onNewChat = onNewChat,
                     selectedModelKey = selectedModelKey,
+                    headerModelId = headerModelId,
+                    headerModelScanning = headerModelScanning,
                     modelOptions = modelOptions,
                     modelCatalogInfo = modelCatalogInfo,
                     thinkingLevelsByProviderModel = thinkingLevelsByProviderModel,
@@ -6938,6 +6956,8 @@ private fun ConversationTopBar(
     duoWorkspace: Boolean = false,
     onNewChat: () -> Unit,
     selectedModelKey: String,
+    headerModelId: String = "",
+    headerModelScanning: Boolean = false,
     modelOptions: List<ProviderModelOption>,
     modelCatalogInfo: Map<String, SharedModelCatalogInfo>,
     thinkingLevelsByProviderModel: Map<String, List<String>>,
@@ -6997,6 +7017,8 @@ private fun ConversationTopBar(
                                 options = modelOptions,
                                 modelCatalogInfo = modelCatalogInfo,
                                 selectedModelKey = selectedModelKey,
+                                headerModelId = headerModelId,
+                                headerModelScanning = headerModelScanning,
                                 reasoningEffort = reasoningEffort,
                                 thinkingLevelsByProviderModel = thinkingLevelsByProviderModel,
                                 thinkingLevelClampsByProviderModel = thinkingLevelClampsByProviderModel,
@@ -7036,6 +7058,8 @@ private fun ConversationTopBar(
                             options = modelOptions,
                             modelCatalogInfo = modelCatalogInfo,
                             selectedModelKey = selectedModelKey,
+                            headerModelId = headerModelId,
+                            headerModelScanning = headerModelScanning,
                             reasoningEffort = reasoningEffort,
                             thinkingLevelsByProviderModel = thinkingLevelsByProviderModel,
                             thinkingLevelClampsByProviderModel = thinkingLevelClampsByProviderModel,
@@ -7073,6 +7097,8 @@ private fun SharedConversationModelSelector(
     options: List<ProviderModelOption>,
     modelCatalogInfo: Map<String, SharedModelCatalogInfo>,
     selectedModelKey: String,
+    headerModelId: String = "",
+    headerModelScanning: Boolean = false,
     reasoningEffort: String,
     thinkingLevelsByProviderModel: Map<String, List<String>>,
     thinkingLevelClampsByProviderModel: Map<String, Map<String, String>>,
@@ -7081,17 +7107,35 @@ private fun SharedConversationModelSelector(
     onReasoningEffortSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val selected = options.findModelOption(selectedModelKey) ?: options.firstOrNull()
+    val selected = options.findModelOption(selectedModelKey)
     val fallbackLabel = stringResource(Res.string.chat_select_model)
     val display = selected?.let { formatSharedSelectedModelDisplayName(modelCatalogInfo[it.key]?.displayName ?: it.modelId) }
     val effortLabels = thinkingLevelsByProviderModel.values.flatten().distinct().associateWith { sharedReasoningEffortLabel(it) }
     val selectedDisplay = display
     val headerTitle = chatTitle.trim()
         .ifBlank { stringResource(Res.string.common_new_chat) }
-    val autoModelLabel = stringResource(
-        Res.string.chat_header_auto_model,
-        selected?.modelId?.substringAfterLast('/') ?: fallbackLabel,
+    // Header semantics: plain "Auto" before any model connects;
+    // "Auto : model" fading while scanned/tried; solid once connected.
+    val autoModelLabel = if (headerModelId.isBlank()) {
+        stringResource(Res.string.chat_header_auto)
+    } else {
+        stringResource(
+            Res.string.chat_header_auto_model,
+            headerModelId.substringAfterLast('/'),
+        )
+    }
+    val reduceMotion = LocalReduceMotion.current
+    val scanningTransition = rememberInfiniteTransition(label = "header_model_scanning")
+    val pulsingAlpha by scanningTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "header_model_scanning_alpha",
     )
+    val scanningAlpha = if (headerModelScanning && !reduceMotion) pulsingAlpha else 1f
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier,
@@ -7129,7 +7173,7 @@ private fun SharedConversationModelSelector(
                     Text(
                         text = autoModelLabel,
                         style = MaterialTheme.typography.bodySmall,
-                        color = AetherOnSurfaceVariant,
+                        color = AetherOnSurfaceVariant.copy(alpha = scanningAlpha),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,

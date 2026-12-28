@@ -385,6 +385,8 @@ fun ConversationScreen(
     onDismissTermuxSetupNotice: () -> Unit,
     onDismissStarterPromptHint: () -> Unit,
     isSending: Boolean,
+    headerModelId: String = "",
+    headerModelScanning: Boolean = false,
     contextWindowTokens: Long = ContextGuard.FallbackWindowTokens,
     onCompactNow: () -> Unit = {},
 ) {
@@ -850,6 +852,8 @@ fun ConversationScreen(
                 contextMeterLabel = contextSnapshot.meterLabel
                     .takeIf { messages.isNotEmpty() },
                 contextPercent = contextPercent,
+                headerModelId = headerModelId,
+                headerModelScanning = headerModelScanning,
             )
 
             ConversationComposerOverlay(
