@@ -12,8 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -68,9 +68,11 @@ private fun orbitMotion(state: AetherWorkState): OrbitMotion = when (state) {
 
 /**
  * Aether's signature working indicator: three embers orbiting a small
- * glowing core on a tilted ellipse — a living cursor that sits at the
- * bottom of the current last line while the model works. Deliberately
- * not the generic three bouncing dots.
+ * glowing core, each on its own orbital plane, with the whole system
+ * slowly tumbling through all three axes (precession around X, Y and
+ * Z at different rates) — a living cursor that sits at the bottom of
+ * the current last line while the model works. Deliberately not the
+ * generic three bouncing dots, and not a flat single-ellipse spin.
  *
  * Speed and brightness follow [state], which callers derive from real
  * activity; phase is accumulated per frame so state changes ease the
@@ -102,7 +104,7 @@ fun AetherOrbitIndicator(
                 lastFrameMillis = frameMillis
                 if (previous > 0L) {
                     val elapsed = (frameMillis - previous).coerceIn(0L, 100L)
-                    phase = (phase + elapsed / motion.periodMillis) % 1f
+                    phase = (phase + elapsed / motion.periodMillis) % 20f
                 }
             }
         }
@@ -123,31 +125,85 @@ fun AetherOrbitIndicator(
     ) {
         val center = Offset(size.width / 2f, size.height / 2f)
         val radiusX = size.width * 0.40f
-        val radiusY = size.height * 0.34f
+        val radiusY = size.height * 0.38f
         val baseAngle = phase * 2f * PI.toFloat()
         val brightness = motion.brightness
 
-        // Orbit ring; in Waiting state two arcs counter-rotate against
-        // the embers, signalling "waiting on something external".
+        // Multi-axis tumble: the whole orbital system precesses around
+        // Y, X and Z at different rates (ratios chosen so all angles
+        // complete whole turns when phase wraps at 20), so the planes
+        // keep presenting new faces instead of spinning flat.
+        val precessY = baseAngle * 0.35f
+        val precessX = baseAngle * 0.20f
+        val precessZ = baseAngle * 0.15f
+        val cosY = cos(precessY); val sinY = sin(precessY)
+        val cosX = cos(precessX); val sinX = sin(precessX)
+        val cosZ = cos(precessZ); val sinZ = sin(precessZ)
+
+        // Each ember orbits in its own plane (basis vectors u/v in 3D),
+        // at its own rate — ember 2 counter-orbits. Rates complete
+        // whole turns over the 20-turn phase wrap.
+        // Plane tilts: 25deg about X, 65deg about X, 65deg about Y.
+        val tiltA = 0.4363f; val tiltB = 1.1345f
+        val planes = arrayOf(
+            floatArrayOf(1f, 0f, 0f, 0f, cos(tiltA), sin(tiltA)),
+            floatArrayOf(1f, 0f, 0f, 0f, cos(tiltB), sin(tiltB)),
+            floatArrayOf(cos(tiltB), 0f, -sin(tiltB), 0f, 1f, 0f),
+        )
+        val rates = floatArrayOf(1f, -0.85f, 1.15f)
+        val offsets = floatArrayOf(0f, 2.0944f, 4.1888f)
+
+        // Project a point on ember [index]'s orbit at angle [theta]
+        // through the tumble rotations. Returns screen offset plus
+        // depth (z toward viewer, -1..1) for size/alpha/ordering.
+        fun project(index: Int, theta: Float): Triple<Float, Float, Float> {
+            val plane = planes[index]
+            val c = cos(theta); val sn = sin(theta)
+            var x = c * plane[0] + sn * plane[3]
+            var y = c * plane[1] + sn * plane[4]
+            var z = c * plane[2] + sn * plane[5]
+            // Rotate about Y, then X, then Z.
+            var t = x * cosY + z * sinY; z = -x * sinY + z * cosY; x = t
+            t = y * cosX - z * sinX; z = y * sinX + z * cosX; y = t
+            t = x * cosZ - y * sinZ; y = x * sinZ + y * cosZ; x = t
+            return Triple(center.x + x * radiusX, center.y + y * radiusY, z)
+        }
+
+        fun ringPath(index: Int, fromTheta: Float, sweepTheta: Float): Path {
+            val path = Path()
+            val steps = 40
+            for (step in 0..steps) {
+                val (px, py, _) = project(index, fromTheta + sweepTheta * step / steps)
+                if (step == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            return path
+        }
+
+        // Faint ring for each orbital plane, so the three planes read
+        // as a small gyroscope around the core.
+        repeat(3) { index ->
+            drawPath(
+                path = ringPath(index, 0f, 2f * PI.toFloat()),
+                color = ringColor.copy(alpha = motion.ringAlpha * 0.75f),
+                style = Stroke(width = 1f),
+            )
+        }
+
+        // Waiting: two brighter arcs counter-rotate on the first ring
+        // against the embers, signalling "waiting on something
+        // external".
         if (motion.counterArcs && !reduceMotion) {
             repeat(2) { arcIndex ->
-                drawArc(
+                drawPath(
+                    path = ringPath(
+                        0,
+                        -baseAngle + arcIndex * PI.toFloat(),
+                        1.2217f, // 70 degrees
+                    ),
                     color = ringColor.copy(alpha = motion.ringAlpha + 0.18f),
-                    startAngle = -phase * 360f + arcIndex * 180f,
-                    sweepAngle = 70f,
-                    useCenter = false,
-                    topLeft = Offset(center.x - radiusX, center.y - radiusY),
-                    size = Size(radiusX * 2f, radiusY * 2f),
                     style = Stroke(width = 1.4f),
                 )
             }
-        } else {
-            drawOval(
-                color = ringColor.copy(alpha = motion.ringAlpha),
-                topLeft = Offset(center.x - radiusX, center.y - radiusY),
-                size = Size(radiusX * 2f, radiusY * 2f),
-                style = Stroke(width = 1f),
-            )
         }
 
         // Breathing core: alpha swells twice per orbit, scaled by the
@@ -165,18 +221,18 @@ fun AetherOrbitIndicator(
             center = center,
         )
 
-        // Three embers, 120 degrees apart. Depth (sin of angle) drives
-        // size and alpha so each particle swells as it swings toward
-        // the viewer and dims behind the core.
-        repeat(3) { index ->
-            val angle = baseAngle + index * (2f * PI.toFloat() / 3f)
-            val depth = sin(angle)
-            val position = Offset(
-                x = center.x + radiusX * cos(angle),
-                y = center.y + radiusY * depth,
-            )
-            val particleRadius = size.height * (0.075f + 0.045f * (depth * 0.5f + 0.5f))
-            val particleAlpha = (0.38f + 0.62f * (depth * 0.5f + 0.5f)) * brightness
+        // Three embers on their own planes. Depth drives size and
+        // alpha so each swells toward the viewer and dims behind the
+        // core; far embers draw first.
+        val embers = (0..2).map { index ->
+            val theta = baseAngle * rates[index] + offsets[index]
+            project(index, theta)
+        }.sortedBy { it.third }
+        for ((px, py, depth) in embers) {
+            val facing = depth * 0.5f + 0.5f
+            val particleRadius = size.height * (0.065f + 0.055f * facing)
+            val particleAlpha = (0.32f + 0.68f * facing) * brightness
+            val position = Offset(px, py)
             drawCircle(
                 color = particleColor.copy(alpha = 0.18f * particleAlpha),
                 radius = particleRadius * 2.1f,

@@ -109,7 +109,7 @@ const BRIDGE_VERSION = "2.0.0-alpha.0";
 const PI_AI_VERSION = "1.11.0";
 const PI_AGENT_CORE_VERSION = "1.11.0";
 const PI_CODING_AGENT_VERSION = "1.11.0";
-const DEFAULT_AGENT_RETRY_MAX_RETRIES = 5;
+const DEFAULT_AGENT_RETRY_MAX_RETRIES = 3; // Same-model retry/reconnect cap (was 5); cross-model fallback scanning is separate.
 const RUNTIME_OPERATION_CHUNK_BYTES = 64 * 1024;
 const DEVELOPER_ROLE_ERROR_BODY_MAX_CHARS = 16 * 1024;
 
@@ -1110,7 +1110,7 @@ function streamOptionsFor(
     sessionId: asString(payload.session_id),
     headers: normalizeHeaders(payload.headers),
     timeoutMs: asNumber(payload.timeout_ms, config.timeout_ms ?? 360000),
-    maxRetries: asNumber(payload.max_retries, config.max_retries ?? 5),
+    maxRetries: asNumber(payload.max_retries, config.max_retries ?? DEFAULT_AGENT_RETRY_MAX_RETRIES),
     maxRetryDelayMs: asNumber(payload.max_retry_delay_ms, config.max_retry_delay_ms ?? 60000),
   };
   const temperature = payload.temperature;
