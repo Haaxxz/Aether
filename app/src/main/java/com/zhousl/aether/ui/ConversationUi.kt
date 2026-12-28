@@ -449,6 +449,9 @@ fun ConversationScreen(
     var showPreflightDialog by rememberSaveable(conversationStateKey) {
         mutableStateOf(false)
     }
+    var preflightPercent by rememberSaveable(conversationStateKey) {
+        mutableIntStateOf(0)
+    }
     val guardedSend: () -> Unit = {
         val promptTokens = ContextGuard.estimateTokens(inputValue.length.toLong())
         val warn = !isSending && !isCompacting && messages.size >= 2 &&
@@ -459,7 +462,15 @@ fun ConversationScreen(
                 windowTokens = contextSnapshot.windowTokens,
                 longToolWork = ContextGuard.looksLikeLongToolWork(inputValue),
             )
-        if (warn) showPreflightDialog = true else onSend()
+        if (warn) {
+            preflightPercent = ContextGuard.percent(
+                contextSnapshot.usedTokens + promptTokens,
+                contextSnapshot.windowTokens,
+            )
+            showPreflightDialog = true
+        } else {
+            onSend()
+        }
     }
     val lastVisibleMessageAuthor = remember(messages) {
         messages.lastOrNull { message ->
@@ -908,7 +919,7 @@ fun ConversationScreen(
 
             if (showPreflightDialog) {
                 ContextPreflightDialog(
-                    percent = contextPercent,
+                    percent = preflightPercent,
                     onCompactFirst = {
                         showPreflightDialog = false
                         onCompactNow()

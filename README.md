@@ -87,6 +87,7 @@ Aether's UI and interactions are heavily inspired by excellent, mature applicati
 - **Built-in Alpine VM**: Includes an automatically installed Alpine Linux environment to run shell commands and tools out of the box.
 - **System File Manager Access**: On Android, browse Alpine through the system Files app or SAF picker using **Aether (Alpine)**. On iOS, add Aether from the Files app's Locations list to browse the Alpine environment and `/workspace`. Both platforms can create, edit, rename, delete, and transfer files; system mounts such as `/dev`, `/proc`, and `/sys` are excluded.
 - **Extensible Host Control**: Supports optional Shizuku and Termux integration for direct device manipulation and automation. (Android only)
+- **Context Guard**: Header shows live context usage against the working model's real window, with a compact nudge at 60%/80%, a pre-flight warning before long tool work would overflow, auto-compaction near 90%, and head+tail capping of huge tool outputs (full output saved in the workspace).
 
 
 ## 🚀 Quick Start
