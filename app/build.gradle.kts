@@ -37,6 +37,15 @@ val nightlyKeystoreFile = localOrEnv("nightly.storeFile", "NIGHTLY_KEYSTORE_FILE
 val nightlyKeystorePassword = localOrEnv("nightly.storePassword", "NIGHTLY_KEYSTORE_PASSWORD")
 val nightlyKeyAlias = localOrEnv("nightly.keyAlias", "NIGHTLY_KEY_ALIAS")
 val nightlyKeyPassword = localOrEnv("nightly.keyPassword", "NIGHTLY_KEY_PASSWORD")
+val stableKeystoreFile = System.getenv("KEYSTORE_FILE")?.trim().orEmpty()
+val stableKeystorePassword = System.getenv("KEYSTORE_PASSWORD")?.trim().orEmpty()
+val stableKeyAlias = System.getenv("KEY_ALIAS")?.trim().orEmpty()
+val stableKeyPassword = System.getenv("KEY_PASSWORD")?.trim().orEmpty()
+val hasStableSigning = stableKeystoreFile.isNotBlank() &&
+    stableKeystorePassword.isNotBlank() &&
+    stableKeyAlias.isNotBlank() &&
+    stableKeyPassword.isNotBlank() &&
+    file(stableKeystoreFile).exists()
 val appVersionName = providers.gradleProperty("aether.versionName")
     .orNull
     ?.trim()
@@ -134,6 +143,14 @@ android {
     }
 
     signingConfigs {
+        create("stable") {
+            if (hasStableSigning) {
+                storeFile = file(stableKeystoreFile)
+                storePassword = stableKeystorePassword
+                keyAlias = stableKeyAlias
+                keyPassword = stableKeyPassword
+            }
+        }
         create("nightly") {
             if (
                 nightlyKeystoreFile.isNotBlank() &&
@@ -151,6 +168,9 @@ android {
 
     buildTypes {
         debug {
+            if (hasStableSigning) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
             applicationIdSuffix = ".debug"
             manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher"
             manifestPlaceholders["appRoundIcon"] = "@mipmap/ic_launcher_round"
@@ -169,6 +189,9 @@ android {
         }
 
         release {
+            if (hasStableSigning) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher"
