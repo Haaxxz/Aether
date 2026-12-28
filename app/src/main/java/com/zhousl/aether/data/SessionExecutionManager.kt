@@ -766,12 +766,17 @@ class SessionExecutionManager(
                 freshScanHead?.let { request.settings.withModelOption(it) } ?: request.settings,
                 turnProviderConfigs,
             )
-            // Model scan UI: one Status block updated in place as the scan
-            // walks the list (first turn of a session, or re-scan after the
-            // sticky model fails). Detail encodes the attempt lines behind
-            // a "__model_scan__:<state>" marker; the chat renders it as a
-            // compact 3-line fading block, tap to expand in place. With a
-            // working sticky model no scan happens and no block appears.
+            // Model scan UI: one Status block per turn, appended at the
+            // chronological point where that turn's scan happens (first
+            // turn of a session, or the mid-session turn where the sticky
+            // model fails) and updated in place as the scan walks the
+            // list. It stops and collapses to its final state the moment
+            // a model connects; it never stays live at the session start
+            // while work proceeds below. Detail encodes the attempt lines
+            // behind a "__model_scan__:<state>" marker; while scanning the
+            // chat renders a compact 3-line fading block, tap to expand
+            // in place. With a working sticky model no scan happens and
+            // no block appears.
             // Single provider token in scan lines: a key pool presents
             // under one clean provider name, key rotation shown as
             // "Inferway · key 3/10", never as separate providers.
@@ -804,6 +809,7 @@ class SessionExecutionManager(
                     .size
             }
             val scanAttempts = mutableListOf<String>()
+            val triedModelKeys = mutableSetOf<String>()
             var headerConnected = false
             fun updateHeaderModel(modelId: String, scanning: Boolean) {
                 updateExecutionState(handle.sessionId) { current ->
@@ -819,13 +825,9 @@ class SessionExecutionManager(
                     }
                 }
             }
-            fun markHeaderConnected() {
-                if (headerConnected) return
-                headerConnected = true
-                updateHeaderModel(attemptSettings.modelId, scanning = false)
-            }
             var scanBlockId: String? = null
             var scanFinalized = false
+            var scanConnectedFinalized = false
             fun updateModelScanBlock(summary: String, state: String) {
                 val blockId = scanBlockId
                     ?: handle.nextPendingBlockId("pending-model-scan").also { scanBlockId = it }
@@ -849,13 +851,34 @@ class SessionExecutionManager(
                     )
                 }
             }
+            // Scanning stops the moment a model actually connects (first
+            // reasoning/text/tool event): the card collapses in place to
+            // its final state instead of staying "trying…" at the top of
+            // the turn while tools run below it. The block keeps the
+            // chronological position where this turn's scan happened, so
+            // a mid-session re-scan shows at that point in the transcript
+            // and earlier scans remain collapsed historical records.
+            fun finalizeScanOnConnect() {
+                if (scanBlockId == null || scanFinalized || scanConnectedFinalized) return
+                scanConnectedFinalized = true
+                updateModelScanBlock(
+                    summary = "Connected — ${attemptSettings.modelId} " +
+                        "(${triedModelKeys.size} tried)",
+                    state = "done",
+                )
+            }
+            fun markHeaderConnected() {
+                if (headerConnected) return
+                headerConnected = true
+                updateHeaderModel(attemptSettings.modelId, scanning = false)
+                finalizeScanOnConnect()
+            }
             if (isFreshScan && freshScanHead != null) {
                 updateModelScanBlock(
                     summary = "Scanning models — trying ${freshScanHead.modelId}",
                     state = "scanning",
                 )
             }
-            val triedModelKeys = mutableSetOf<String>()
             val failedProviderConfigIds = mutableSetOf<String>()
             var fallbackAttempt = 0
             var toolEventSeen = false
@@ -869,6 +892,10 @@ class SessionExecutionManager(
             var result: Result<AetherAgentTurnResult>
             while (true) {
                 headerConnected = false
+                // A new attempt after a connected-then-failed one reopens
+                // the scan card (the failure paths below set it back to
+                // "scanning" at its original chronological position).
+                scanConnectedFinalized = false
                 updateHeaderModel(attemptSettings.modelId, scanning = true)
                 triedModelKeys += buildModelOptionKey(
                     attemptSettings.providerConfigId,
@@ -911,6 +938,7 @@ class SessionExecutionManager(
                 onAssistantReasoningSummaryDelta = { delta ->
                     if (handle.pauseRequested) return@runTurn
                     if (delta.isEmpty()) return@runTurn
+                    markHeaderConnected()
                     appendDirectReasoningSummaryDelta(
                         handle = handle,
                         delta = delta,

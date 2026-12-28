@@ -408,10 +408,13 @@ internal const val ModelScanDetailMarker = "__model_scan__:"
 
 /**
  * Inline model-scan progress, same in-place expand pattern as tool groups
- * ([ToolInvocationList] / AgentWorkSummaryDisclosure): collapsed shows the
- * latest 3 attempts with older lines fading, the newest line fading in at
- * the bottom as the scan progresses; tapping expands the full attempt list
- * in the same chat window — no popup or sheet.
+ * ([ToolInvocationList] / AgentWorkSummaryDisclosure): while scanning,
+ * collapsed shows the latest 3 attempts with older lines fading, the
+ * newest line fading in at the bottom as the scan progresses. Once a
+ * model connects the card stops and collapses to its final one-line
+ * state (connected model + attempts count) at its chronological position
+ * in the transcript; tapping expands the full attempt list in the same
+ * chat window — no popup or sheet.
  */
 @Composable
 fun ModelScanStatusCard(
@@ -478,8 +481,13 @@ fun ModelScanStatusCard(
             )
         }
 
-        // Collapsed: latest 3 attempts, older lines faded. Expanded: all.
-        val visibleAttempts = if (expanded) attempts else attempts.takeLast(3)
+        // Scanning collapsed: latest 3 attempts, older lines faded.
+        // Finished collapsed: summary line only. Expanded: all.
+        val visibleAttempts = when {
+            expanded -> attempts
+            isScanning -> attempts.takeLast(3)
+            else -> emptyList()
+        }
         val firstVisibleIndex = attempts.size - visibleAttempts.size
         Column(
             modifier = Modifier
@@ -536,9 +544,16 @@ fun ModelScanStatusCard(
                     }
                 }
             }
-            if (!expanded && attempts.size > 3) {
+            if (!expanded && isScanning && attempts.size > 3) {
                 Text(
                     text = "+${attempts.size - 3} earlier attempts — tap to expand",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = (if (scanSpec.isTerminal) scanSpec.muted else AetherOnSurfaceVariant).copy(alpha = 0.5f),
+                )
+            }
+            if (!expanded && !isScanning && attempts.isNotEmpty()) {
+                Text(
+                    text = "Tap to expand attempts",
                     style = MaterialTheme.typography.bodySmall,
                     color = (if (scanSpec.isTerminal) scanSpec.muted else AetherOnSurfaceVariant).copy(alpha = 0.5f),
                 )
