@@ -14,7 +14,7 @@ import java.util.Locale
 
 private const val DefaultContextWindow = 128_000
 private const val DefaultMaxTokens = 16_384
-private const val DefaultMaxRetries = 3 // Same-model retry/reconnect cap; cross-model fallback scanning is separate.
+private const val DefaultMaxRetries = 1 // One retry after the initial attempt, then switch model; cross-model fallback scanning is separate.
 private const val DefaultMaxRetryDelayMillis = 60_000
 
 data class PiModelConfig(

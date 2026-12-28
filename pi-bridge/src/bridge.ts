@@ -109,7 +109,7 @@ const BRIDGE_VERSION = "2.0.0-alpha.0";
 const PI_AI_VERSION = "1.11.0";
 const PI_AGENT_CORE_VERSION = "1.11.0";
 const PI_CODING_AGENT_VERSION = "1.11.0";
-const DEFAULT_AGENT_RETRY_MAX_RETRIES = 3; // Same-model retry/reconnect cap (was 5); cross-model fallback scanning is separate.
+const DEFAULT_AGENT_RETRY_MAX_RETRIES = 1; // One retry after the initial attempt, then switch to the next model; cross-model fallback scanning is separate.
 const RUNTIME_OPERATION_CHUNK_BYTES = 64 * 1024;
 const DEVELOPER_ROLE_ERROR_BODY_MAX_CHARS = 16 * 1024;
 

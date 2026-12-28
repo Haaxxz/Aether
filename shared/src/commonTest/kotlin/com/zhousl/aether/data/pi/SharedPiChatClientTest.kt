@@ -49,7 +49,7 @@ class SharedPiChatClientTest {
         assertEquals("30000", testProvider().toSharedPiModelConfig(1)["timeout_ms"].toString())
         assertEquals("90000", testProvider().toSharedPiModelConfig(90_000)["timeout_ms"].toString())
         assertEquals("3600000", testProvider().toSharedPiModelConfig(Int.MAX_VALUE)["timeout_ms"].toString())
-        assertEquals("3", testProvider().toSharedPiModelConfig()["max_retries"].toString())
+        assertEquals("1", testProvider().toSharedPiModelConfig()["max_retries"].toString())
     }
 
     @Test

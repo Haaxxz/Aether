@@ -586,7 +586,7 @@ fun LlmProviderConfig.toSharedPiModelConfig(
         put("context_window", modelsDevLimits?.contextWindow ?: 128_000)
         put("max_tokens", modelsDevLimits?.maxOutputTokens ?: 16_384)
         put("timeout_ms", timeoutMillis.coerceIn(30_000, 3_600_000))
-        put("max_retries", 3) // Same-model retry/reconnect cap; cross-model fallback scanning is separate.
+        put("max_retries", 1) // One retry after the initial attempt, then switch model; cross-model fallback scanning is separate.
         put("max_retry_delay_ms", 60_000)
         put("auth_method", effectiveAuthMethod.storageValue)
         if (oauthCredentialJson.isNotBlank()) {

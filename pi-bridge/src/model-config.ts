@@ -10,7 +10,7 @@ import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { bridgeDebug } from "./debug.js";
 import { aetherOAuthAuth } from "./credentials.js";
 
-const DEFAULT_AGENT_RETRY_MAX_RETRIES = 3; // Same-model retry/reconnect cap (was 5, too slow to fail over); cross-model fallback scanning is separate and uncapped.
+const DEFAULT_AGENT_RETRY_MAX_RETRIES = 1; // One retry after the initial attempt, then switch to the next model; cross-model fallback scanning is separate and uncapped.
 
 export type JsonObject = Record<string, unknown>;
 
